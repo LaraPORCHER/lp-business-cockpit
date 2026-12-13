@@ -1,4 +1,5 @@
 // Pilotage commercial : calculateur inversé, objectifs d'acquisition hebdomadaires, entonnoir, sources, relances.
+import { sourceTag } from '../pictos.js';
 import * as C from '../calc.js';
 import { section, kpi, tabs, progress } from '../ui.js';
 import { eur, pct, esc, nb, num, addDays, weekStart, frDate, periodBounds, round2 } from '../util.js';
@@ -80,7 +81,7 @@ export default {
       { label: 'Signatures', value: f.signed, rate: f.rates.proposalToSign },
     ]) + '<p class="hint">Le pourcentage indique le taux de passage depuis l\'étape précédente. Les étapes sont datées automatiquement quand un contact avance dans le pipeline.</p>', `<span class="muted small">${esc(b.label)}</span>`);
     const src = C.sourceStats(s, b.from, b.to);
-    const tbl = section('Performance par source d\'acquisition', src.length ? `<table class="table"><thead><tr><th>Source</th><th class="num">Contacts</th><th class="num">Leads entrants</th><th class="num">RDV obtenus</th><th class="num">Signatures</th><th class="num">Conversion</th><th class="num">CA signé HT</th></tr></thead><tbody>${src.map(x => `<tr><td>${esc(x.source)}</td><td class="num">${x.contacts}</td><td class="num">${x.inbound}</td><td class="num">${x.meetings}</td><td class="num">${x.signed}</td><td class="num">${pct(x.conversion)}</td><td class="num"><b>${eur(x.signedHT)}</b></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun contact sur la période.</p>');
+    const tbl = section('Performance par source d\'acquisition', src.length ? `<table class="table"><thead><tr><th>Source</th><th class="num">Contacts</th><th class="num">Leads entrants</th><th class="num">RDV obtenus</th><th class="num">Signatures</th><th class="num">Conversion</th><th class="num">CA signé HT</th></tr></thead><tbody>${src.map(x => `<tr><td>${sourceTag(x.source)}</td><td class="num">${x.contacts}</td><td class="num">${x.inbound}</td><td class="num">${x.meetings}</td><td class="num">${x.signed}</td><td class="num">${pct(x.conversion)}</td><td class="num"><b>${eur(x.signedHT)}</b></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun contact sur la période.</p>');
     // 8 dernières semaines
     const weeks = []; let w = weekStart(addDays(ref, -49));
     for (let i = 0; i < 8; i++) { const fw = C.funnel(s, w, addDays(w, 6)); weeks.push({ w, ...fw }); w = addDays(w, 7); }

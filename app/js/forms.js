@@ -1,4 +1,5 @@
 // Formulaires partagés entre les espaces : contacts, échanges, contrats, échéanciers, charges, mouvements, actions.
+import { stagePill, sourceTag } from './pictos.js';
 import { store } from './store.js';
 import { modal, fields, field, readForm, confirmDialog, toast, badge } from './ui.js';
 import { esc, uid, today, addMonths, addDays, eur, frDate, ttc, round2, sum, num } from './util.js';
@@ -132,8 +133,8 @@ export async function viewContact(id) {
   const body = `<div class="detail-grid">
     <div>
       ${info('Entreprise', esc(c.company))}${info('Activité', esc(c.activity))}${info('Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '')}${info('Téléphone', esc(c.phone))}
-      ${info('Source', esc(c.source))}${info('Origine', c.direction === 'entrant' ? 'Lead entrant' : 'Prospection')}${info('Premier contact', frDate(c.firstContactDate))}${info('Dernier échange', frDate(lastExchange(c)))}
-      ${info('Étape', esc(stageLabel(c.stage)))}${info('Offre', esc(o && o.name))}${info('Montant potentiel', c.amount ? eur(c.amount) : (o && o.priceHT ? eur(o.priceHT) + ' (prix offre)' : ''))}${info('Probabilité', contactProba(S(), c) + ' %')}${info('Maturité', esc(c.maturity))}
+      ${info('Source', sourceTag(c.source))}${info('Origine', c.direction === 'entrant' ? 'Lead entrant' : 'Prospection')}${info('Premier contact', frDate(c.firstContactDate))}${info('Dernier échange', frDate(lastExchange(c)))}
+      ${info('Étape', stagePill(c.stage, stageLabel(c.stage)))}${info('Offre', esc(o && o.name))}${info('Montant potentiel', c.amount ? eur(c.amount) : (o && o.priceHT ? eur(o.priceHT) + ' (prix offre)' : ''))}${info('Probabilité', contactProba(S(), c) + ' %')}${info('Maturité', esc(c.maturity))}
       ${info('Prochaine action', esc(c.nextAction))}${info('Date', frDate(c.nextActionDate))}
       ${c.need ? `<p class="note"><strong>Besoin :</strong> ${esc(c.need)}</p>` : ''}${c.notes ? `<p class="note"><strong>Notes :</strong> ${esc(c.notes)}</p>` : ''}
       <h4>Contrats</h4>${ks.length ? ks.map(k => `<div class="mini-row"><span>${esc((offerById(S(), k.offerId) || {}).name || 'Offre')}</span><span>${eur(k.amountHT)} HT</span><a href="#" data-edit-contract="${k.id}">Ouvrir</a></div>`).join('') : '<p class="muted">Aucun contrat.</p>'}

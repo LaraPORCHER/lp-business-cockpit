@@ -1,4 +1,5 @@
 // Paramètres, sauvegardes, import/export, corbeille, mode démonstration.
+import { chip, OFFER_STYLE } from '../pictos.js';
 import * as C from '../calc.js';
 import { section, tabs, fields, field, readForm, modal, confirmDialog, toast, badge } from '../ui.js';
 import { esc, eur, frDate, frDateTime, uid, today, num, normalize, ttc, addDays } from '../util.js';
@@ -132,7 +133,7 @@ export default {
     const s = ctx.state.settings; const kl = id => (OFFER_KINDS.find(k => k.id === id) || {}).label;
     return section('Mes offres et tarifs', `<p class="hint">Ces paramètres préremplissent les contrats et les opportunités. Modifier un tarif ne change pas les contrats déjà signés.</p>
       <div class="table-wrap"><table class="table"><thead><tr><th>Offre</th><th>Type</th><th class="num">Prix HT</th><th class="num">TVA</th><th class="num">Durée</th><th class="num">Séances</th><th class="num">Heures / mois</th><th>Paiement</th><th>Statut</th><th></th></tr></thead><tbody>
-      ${s.offers.map(o => `<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(kl(o.kind))}</td><td class="num">${o.priceHT ? eur(o.priceHT) : '<span class="muted">à définir</span>'}</td><td class="num">${o.tvaRate ?? 0} %</td><td class="num">${o.durationMonths ? o.durationMonths + ' mois' : '–'}</td><td class="num">${o.sessions ?? '–'}</td><td class="num">${o.hoursPerMonth ?? '–'}</td><td>${esc((PAYMENT_MODES.find(p => p.id === o.paymentMode) || {}).label || '')}${o.paymentMode === 'mensuel' && o.installments ? ` (${o.installments})` : ''}</td><td>${o.active === false ? badge('Inactive') : badge('Active', 'ok')}</td><td class="actions"><button class="icon-btn" data-offer="${o.id}" title="Modifier">${icon('edit', 15)}</button></td></tr>`).join('')}
+      ${s.offers.map(o => `<tr><td><div class="who">${chip(OFFER_STYLE[o.kind] || 'shapes', 'blue', 15)}<strong>${esc(o.name)}</strong></div></td><td>${esc(kl(o.kind))}</td><td class="num">${o.priceHT ? eur(o.priceHT) : '<span class="muted">à définir</span>'}</td><td class="num">${o.tvaRate ?? 0} %</td><td class="num">${o.durationMonths ? o.durationMonths + ' mois' : '–'}</td><td class="num">${o.sessions ?? '–'}</td><td class="num">${o.hoursPerMonth ?? '–'}</td><td>${esc((PAYMENT_MODES.find(p => p.id === o.paymentMode) || {}).label || '')}${o.paymentMode === 'mensuel' && o.installments ? ` (${o.installments})` : ''}</td><td>${o.active === false ? badge('Inactive') : badge('Active', 'ok')}</td><td class="actions"><button class="icon-btn" data-offer="${o.id}" title="Modifier">${icon('edit', 15)}</button></td></tr>`).join('')}
       </tbody></table></div>`, `<button class="btn btn-sm btn-primary" data-offer="new">${icon('plus', 14)}Nouvelle offre</button>`);
   },
 

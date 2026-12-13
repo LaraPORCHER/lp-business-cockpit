@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour un fonctionnement 100 % hors connexion.
 // La liste des fichiers et la version sont générées par tools/build-sw.mjs (ne pas modifier à la main).
-const CACHE = 'lp-cockpit-af98eaa43bc3';
+const CACHE = 'lp-cockpit-ede372cefa09';
 const ASSETS = [
  "./",
  "./css/app.css",
@@ -21,6 +21,7 @@ const ASSETS = [
  "./js/forms.js",
  "./js/icons.js",
  "./js/main.js",
+ "./js/pictos.js",
  "./js/schema.js",
  "./js/store.js",
  "./js/ui.js",

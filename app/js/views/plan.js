@@ -4,6 +4,7 @@ import { section, badge, toast } from '../ui.js';
 import { esc, frDate, weekStart, addDays, today } from '../util.js';
 import { ACTION_CATEGORIES } from '../schema.js';
 import { icon } from '../icons.js';
+import { actionChip } from '../pictos.js';
 import { recoCards, bindReco, activeRecos } from './reco.js';
 
 const prioLabel = { 3: 'Haute', 2: 'Moyenne', 1: 'Basse' };
@@ -35,12 +36,12 @@ export default {
     const relances = `${ag.followups.length ? `<ul class="list">${ag.followups.map(c => `<li><div><a href="#" data-view-contact="${c.id}">${esc(C.contactName(c))}</a><div class="small muted">${esc(c.nextAction || 'Relance')}</div></div><div class="list-right"><span class="date ${c.nextActionDate < today() ? 'late' : ''}">${frDate(c.nextActionDate)}</span><button class="btn btn-sm" data-log="${c.id}">Fait</button></div></li>`).join('')}</ul>` : ''}${ul(byCat('relance'), ag.followups.length ? '' : 'Aucune relance cette semaine.')}`;
     const rdv = `${ag.meetings.length ? `<ul class="list">${ag.meetings.map(m => `<li><div>${m.contactId ? `<a href="#" data-view-contact="${m.contactId}">${esc(m.label)}</a>` : esc(m.label)}</div><div class="list-right"><span class="date">${frDate(m.date)}</span></div></li>`).join('')}</ul>` : ''}${ul(byCat('rdv'), ag.meetings.length ? '' : 'Aucun rendez-vous cette semaine.')}`;
     const cols = `<div class="grid-3">
-      ${section(`${icon('zap', 18)} Acquisition`, ul(byCat('acquisition'), 'Aucune action d\'acquisition planifiée.'))}
-      ${section(`${icon('message', 18)} Relances <span class="muted small">(CRM + actions)</span>`, relances)}
-      ${section(`${icon('calendar', 18)} Rendez-vous et séances`, rdv)}
-      ${section(`${icon('target', 18)} Stratégie`, ul(byCat('strategie'), 'Aucune action.'))}
-      ${section(`${icon('list', 18)} Structuration`, ul(byCat('structuration'), 'Aucune action.'))}
-      ${section(`${icon('file', 18)} Administratif`, ul(byCat('admin'), 'Aucune tâche administrative.'))}
+      ${section(`${actionChip('acquisition')} Acquisition`, ul(byCat('acquisition'), 'Aucune action d\'acquisition planifiée.'))}
+      ${section(`${actionChip('relance')} Relances <span class="muted small">(CRM + actions)</span>`, relances)}
+      ${section(`${actionChip('rdv')} Rendez-vous et séances`, rdv)}
+      ${section(`${actionChip('strategie')} Stratégie`, ul(byCat('strategie'), 'Aucune action.'))}
+      ${section(`${actionChip('structuration')} Structuration`, ul(byCat('structuration'), 'Aucune action.'))}
+      ${section(`${actionChip('admin')} Administratif`, ul(byCat('admin'), 'Aucune tâche administrative.'))}
     </div>`;
     const totalMin = acts.filter(a => a.status !== 'fait').reduce((x, a) => x + (Number(a.estMinutes) || 0), 0);
     return nav + `<div class="grid-2">${prios}${recoBox || section('Bilan', `<p>${acts.filter(a => a.status === 'fait').length} action(s) réalisée(s) sur ${acts.length}.</p>`)}</div>` + (totalMin ? `<p class="small muted">Temps estimé restant cette semaine : ${Math.floor(totalMin / 60)} h ${String(totalMin % 60).padStart(2, '0')}.</p>` : '') + cols;

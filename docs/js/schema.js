@@ -2,7 +2,7 @@
 // IMPORTANT : aucune donnée réelle de l'entreprise n'est inscrite ici (code public).
 import { uid } from './util.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const SCHEMA_VERSION = 1;
 export const BACKUP_FORMAT = 'lp-business-cockpit-sauvegarde';
 

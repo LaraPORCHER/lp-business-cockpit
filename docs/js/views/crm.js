@@ -5,6 +5,7 @@ import { kpi, section, badge } from '../ui.js';
 import { eur, esc, frDate, normalize, addDays, weekStart, nb } from '../util.js';
 import { icon } from '../icons.js';
 import { moveStage } from '../forms.js';
+import { stageChip, stagePill, sourceTag, avatar } from '../pictos.js';
 
 const F = { q: '', offer: '', source: '', stage: '', relance: '', view: 'kanban', showClosed: false };
 
@@ -29,9 +30,9 @@ function filtered(s, ref) {
 function card(s, c, ref) {
   const amt = C.contactAmount(s, c); const late = c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(c.stage);
   return `<article class="kcard ${late ? 'kcard-late' : ''}" draggable="true" data-id="${c.id}" tabindex="0">
-    <div class="kcard-top"><a href="#" data-view-contact="${c.id}" class="kcard-name">${esc(C.contactName(c))}</a>${c.maturity === 'Chaud' ? '<span class="hot-dot" title="Chaud"></span>' : ''}</div>
-    ${c.company ? `<div class="kcard-sub">${esc(c.company)}</div>` : ''}
-    <div class="kcard-meta">${amt ? `<span>${eur(amt)}</span><span>${C.contactProba(s, c)} %</span>` : '<span class="muted">Montant à préciser</span>'}</div>
+    <div class="kcard-top">${avatar(c)}<div class="kcard-id"><a href="#" data-view-contact="${c.id}" class="kcard-name">${esc(C.contactName(c))}</a>${c.company ? `<div class="kcard-sub">${esc(c.company)}</div>` : ''}</div>${c.maturity === 'Chaud' ? `<span class="hot" title="Chaud">${icon('flame', 13)}</span>` : ''}</div>
+    <div class="kcard-meta">${amt ? `<span>${eur(amt)}</span><span class="kproba">${C.contactProba(s, c)} %</span>` : '<span class="muted">Montant à préciser</span>'}</div>
+    ${c.source ? `<div class="kcard-src">${sourceTag(c.source)}</div>` : ''}
     <div class="kcard-next ${late ? 'late' : ''}">${icon('clock', 13)}${c.nextActionDate ? `${frDate(c.nextActionDate)} · ${esc(c.nextAction || 'Relance')}` : '<em>Aucune prochaine action</em>'}</div>
     <div class="kcard-foot"><select data-move="${c.id}" aria-label="Déplacer vers une autre étape">${STAGES.map(st => `<option value="${st.id}" ${st.id === c.stage ? 'selected' : ''}>${esc(st.label)}</option>`).join('')}</select><button class="icon-btn" data-log="${c.id}" title="Enregistrer un échange">${icon('message', 15)}</button></div>
   </article>`;
@@ -52,7 +53,7 @@ export default {
     </div>`;
     const opt = (arr, v) => arr.map(o => `<option value="${esc(o.value)}" ${o.value === v ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
     const bar = `<div class="toolbar">
-      <div class="search">${icon('search', 16)}<input type="search" id="crm-q" placeholder="Rechercher un nom, une entreprise, un besoin..." value="${esc(F.q)}"></div>
+      <div class="search">${icon('search', 16)}<input type="search" id="crm-q" placeholder="Rechercher un contact..." value="${esc(F.q)}"></div>
       <select id="crm-offer"><option value="">Toutes les offres</option>${opt(s.settings.offers.map(o => ({ value: o.id, label: o.name })), F.offer)}</select>
       <select id="crm-source"><option value="">Toutes les sources</option>${opt(s.settings.sources.map(x => ({ value: x, label: x })), F.source)}</select>
       <select id="crm-stage"><option value="">Tous les statuts</option>${opt(STAGES.map(x => ({ value: x.id, label: x.label })), F.stage)}</select>
@@ -64,15 +65,15 @@ export default {
     if (!C.live(s.contacts).length) body = `<div class="empty big">${icon('users', 28)}<p>Aucun contact pour l'instant.</p><button class="btn btn-primary" data-new="contact">${icon('user-plus', 16)}Ajouter mon premier contact</button><p class="small muted">Vous pouvez aussi <a href="#/parametres?vue=import">importer un fichier CSV</a>.</p></div>`;
     else if (F.view === 'liste') {
       body = `<div class="card table-wrap"><table class="table"><thead><tr><th>Contact</th><th>Entreprise</th><th>Source</th><th>Étape</th><th class="num">Montant</th><th class="num">Proba.</th><th>Prochaine action</th><th>Relance</th><th></th></tr></thead><tbody>
-      ${list.sort((a, b) => (a.nextActionDate || '9999').localeCompare(b.nextActionDate || '9999')).map(c => `<tr><td><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.direction === 'entrant' ? ' ' + badge('Entrant', 'gold') : ''}</td><td>${esc(c.company)}</td><td>${esc(c.source)}</td><td>${esc(stageLabel(c.stage))}</td><td class="num">${eur(C.contactAmount(s, c))}</td><td class="num">${C.contactProba(s, c)} %</td><td>${esc(c.nextAction)}</td><td><span class="date ${c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(c.stage) ? 'late' : ''}">${frDate(c.nextActionDate)}</span></td><td class="actions"><button class="icon-btn" data-log="${c.id}" title="Échange">${icon('message', 15)}</button><button class="icon-btn" data-edit-contact="${c.id}" title="Modifier">${icon('edit', 15)}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucun contact ne correspond aux filtres.</td></tr>'}
+      ${list.sort((a, b) => (a.nextActionDate || '9999').localeCompare(b.nextActionDate || '9999')).map(c => `<tr><td><div class="who">${avatar(c)}<a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a></div>${c.direction === 'entrant' ? ' ' + badge('Entrant', 'gold') : ''}</td><td>${esc(c.company)}</td><td>${sourceTag(c.source)}</td><td>${stagePill(c.stage, stageLabel(c.stage))}</td><td class="num">${eur(C.contactAmount(s, c))}</td><td class="num">${C.contactProba(s, c)} %</td><td>${esc(c.nextAction)}</td><td><span class="date ${c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(c.stage) ? 'late' : ''}">${frDate(c.nextActionDate)}</span></td><td class="actions"><button class="icon-btn" data-log="${c.id}" title="Échange">${icon('message', 15)}</button><button class="icon-btn" data-edit-contact="${c.id}" title="Modifier">${icon('edit', 15)}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucun contact ne correspond aux filtres.</td></tr>'}
       </tbody></table></div>`;
     } else {
       const stages = F.showClosed ? STAGES : STAGES.filter(x => !['non_signe'].includes(x.id));
-      body = `<div class="kanban" id="kanban">${stages.map(st => { const items = list.filter(c => c.stage === st.id); const tot = items.reduce((a, c) => a + C.contactAmount(s, c), 0); return `<section class="kcol ${st.id === 'signe' ? 'kcol-win' : ''}" data-stage="${st.id}"><header><h4>${esc(st.label)}</h4><span class="kcount">${items.length}</span><div class="ksum">${tot ? eur(tot) : ''}</div></header><div class="kcol-body">${items.map(c => card(s, c, ref)).join('')}</div></section>`; }).join('')}</div>
+      body = `<div class="kanban" id="kanban">${stages.map(st => { const items = list.filter(c => c.stage === st.id); const tot = items.reduce((a, c) => a + C.contactAmount(s, c), 0); return `<section class="kcol ${st.id === 'signe' ? 'kcol-win' : ''}" data-stage="${st.id}"><header>${stageChip(st.id)}<h4>${esc(st.label)}</h4><span class="kcount">${items.length}</span><div class="ksum">${tot ? eur(tot) : ''}</div></header><div class="kcol-body">${items.map(c => card(s, c, ref)).join('')}</div></section>`; }).join('')}</div>
       <label class="check small"><input type="checkbox" id="crm-closed" ${F.showClosed ? 'checked' : ''}><span>Afficher la colonne « Non signé »</span></label>`;
     }
     const hot = fu.hot.slice(0, 6);
-    const hotBox = hot.length ? section(`${icon('star', 18)} Opportunités susceptibles d'aboutir prochainement`, `<ul class="list">${hot.map(c => `<li><div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a><div class="small muted">${esc(stageLabel(c.stage))} · probabilité ${C.contactProba(s, c)} %${c.maturity ? ' · ' + esc(c.maturity) : ''}</div></div><div class="list-right"><b>${eur(C.contactAmount(s, c))}</b><span class="date ${c.nextActionDate && c.nextActionDate < ref ? 'late' : ''}">${frDate(c.nextActionDate)}</span></div></li>`).join('')}</ul><p class="hint">Règle : probabilité d'au moins 60 % ou maturité « Chaud », classées par valeur pondérée.</p>`) : '';
+    const hotBox = hot.length ? section(`${icon('star', 18)} Opportunités susceptibles d'aboutir prochainement`, `<ul class="list">${hot.map(c => `<li><div class="who">${avatar(c)}<div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a><div class="small muted">${esc(stageLabel(c.stage))} · probabilité ${C.contactProba(s, c)} %${c.maturity ? ' · ' + esc(c.maturity) : ''}</div></div></div><div class="list-right"><b>${eur(C.contactAmount(s, c))}</b><span class="date ${c.nextActionDate && c.nextActionDate < ref ? 'late' : ''}">${frDate(c.nextActionDate)}</span></div></li>`).join('')}</ul><p class="hint">Règle : probabilité d'au moins 60 % ou maturité « Chaud », classées par valeur pondérée.</p>`) : '';
     return `${kp}${bar}${body}${hotBox}`;
   },
   bind(root, ctx) {
