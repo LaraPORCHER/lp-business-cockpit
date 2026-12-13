@@ -1,0 +1,11 @@
+{
+  "name": "lp-business-cockpit",
+  "private": true,
+  "type": "module",
+  "description": "LP Business Cockpit 360° - application locale de pilotage (PWA). Aucune dépendance d'exécution.",
+  "scripts": {
+    "build": "node tools/build-sw.mjs",
+    "test": "node --test tests/unit/*.test.js",
+    "test:e2e": "node tests/e2e/run.mjs"
+  }
+}
