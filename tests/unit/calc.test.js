@@ -17,15 +17,22 @@ function baseState() {
   Object.assign(indiv, { priceHT: 4500, durationMonths: 6, sessions: 12, hoursPerMonth: 6, installments: 6 });
   return { s, indiv };
 }
+export function addOpp(s, contactId, { stage = 'identifie', amount = null, probability = null, offerId = null, openedDate = '2027-03-01', kind = 'nouvelle', source = null, date = null, ...rest } = {}) {
+  const o = { id: 'o_' + Math.random(), contactId, kind, offerId, amount, probability, source, stage: 'identifie', status: 'ouverte', stageDates: {}, openedDate, ...rest };
+  C.setStage(o, stage, date || openedDate);
+  s.opportunities.push(o);
+  return o;
+}
 function addClient(s, offer, { amount = 4500, start = '2026-11-01', end = '2027-04-30', count = 6, sign = '2026-10-20', paidUntil = null, source = 'Recommandations', name = 'Test' } = {}) {
-  const c = { id: 'ct_' + Math.random(), firstName: name, lastName: 'Fictif', source, direction: 'entrant', firstContactDate: '2026-09-01', stage: 'identifie', stageDates: {}, history: [] };
-  C.setStage(c, 'signe', sign);
+  const c = { id: 'ct_' + Math.random(), firstName: name, lastName: 'Fictif', source, direction: 'entrant', firstContactDate: '2026-09-01', history: [] };
   s.contacts.push(c);
   const inst = C.buildInstallments({ amountHT: amount, tvaRate: 20, startDate: start, mode: 'mensuel', count });
-  if (paidUntil) inst.filter(i => i.dueDate <= paidUntil).forEach(i => { i.paidAt = i.dueDate; i.invoicedAt = i.dueDate; i.paidTTC = round2(i.amountHT * 1.2); });
+  if (paidUntil) inst.filter(i => i.dueDate <= paidUntil).forEach(i => { i.invoicedAt = i.dueDate; i.payments = [{ date: i.dueDate, amountTTC: round2(i.amountHT * 1.2) }]; C.syncInstallment(i, { tvaRate: 20 }); });
   const k = { id: 'k_' + Math.random(), contactId: c.id, offerId: offer.id, amountHT: amount, tvaRate: 20, signDate: sign, startDate: start, endDate: end, paymentMode: 'mensuel', installments: inst, status: 'en_cours' };
+  const o = addOpp(s, c.id, { stage: 'signe', offerId: offer.id, amount, openedDate: '2026-09-01', date: sign, contractId: k.id });
+  k.opportunityId = o.id;
   s.contracts.push(k);
-  return { c, k };
+  return { c, k, o };
 }
 
 test('dates et nombres au format français', () => {
@@ -87,9 +94,10 @@ test('charges récurrentes générées par fréquence', () => {
 
 test('pipeline : total, pondéré, probabilités par défaut', () => {
   const { s, indiv } = baseState();
-  s.contacts.push({ id: 'a', stage: 'proposition', offerId: indiv.id, amount: null, probability: null });
-  s.contacts.push({ id: 'b', stage: 'interet', amount: 2000, probability: 50 });
-  s.contacts.push({ id: 'c', stage: 'non_signe', amount: 9999 });
+  for (const id of ['a', 'b', 'c']) s.contacts.push({ id });
+  addOpp(s, 'a', { stage: 'proposition', offerId: indiv.id });
+  addOpp(s, 'b', { stage: 'interet', amount: 2000, probability: 50 });
+  addOpp(s, 'c', { stage: 'non_signe', amount: 9999 });
   const p = C.pipeline(s);
   assert.equal(p.total, 6500);
   assert.equal(p.weighted, 4500 * 0.5 + 1000);
@@ -98,10 +106,10 @@ test('pipeline : total, pondéré, probabilités par défaut', () => {
 
 test('relances : du jour, en retard, sans action', () => {
   const { s } = baseState();
-  s.contacts.push({ id: 'a', stage: 'interet', nextActionDate: REF });
-  s.contacts.push({ id: 'b', stage: 'proposition', nextActionDate: '2027-03-01', history: [{ date: '2027-02-01' }] });
-  s.contacts.push({ id: 'c', stage: 'relation', nextActionDate: null });
-  s.contacts.push({ id: 'd', stage: 'signe', nextActionDate: '2027-01-01' });
+  s.contacts.push({ id: 'a', nextActionDate: REF }); addOpp(s, 'a', { stage: 'interet' });
+  s.contacts.push({ id: 'b', nextActionDate: '2027-03-01', history: [{ date: '2027-02-01' }] }); addOpp(s, 'b', { stage: 'proposition' });
+  s.contacts.push({ id: 'c', nextActionDate: null }); addOpp(s, 'c', { stage: 'relation' });
+  s.contacts.push({ id: 'd', nextActionDate: '2027-01-01' }); addOpp(s, 'd', { stage: 'signe' });
   const f = C.followups(s, REF);
   assert.deepEqual(f.dueToday.map(x => x.id), ['a']);
   assert.deepEqual(f.late.map(x => x.id), ['b']);
@@ -110,14 +118,16 @@ test('relances : du jour, en retard, sans action', () => {
 });
 
 test('setStage date toutes les étapes franchies de l\'entonnoir', () => {
-  const c = { stage: 'identifie' };
+  const c = { stage: 'identifie', status: 'ouverte' };
   C.setStage(c, 'proposition', '2027-03-01');
+  assert.equal(c.status, 'ouverte');
   assert.equal(c.stageDates.rdv_planifie, '2027-03-01');
   assert.equal(c.stageDates.rdv_realise, '2027-03-01');
   assert.equal(c.stageDates.proposition, '2027-03-01');
   assert.equal(c.stageDates.signe, undefined);
   C.setStage(c, 'signe', '2027-03-10');
   assert.equal(c.stageDates.proposition, '2027-03-01', 'la date initiale est conservée');
+  assert.equal(c.status, 'gagnee'); assert.equal(c.closedDate, '2027-03-10');
 });
 
 test('calculateur inversé', () => {
@@ -168,14 +178,16 @@ test('projection 12 mois : CA sécurisé, encaissements, clients actifs, places,
   assert.equal(rows[1].drawings, 1000);
 });
 
-test('entonnoir et sources', () => {
-  const { s, indiv } = baseState();
-  for (let i = 0; i < 10; i++) { const c = { id: 'c' + i, firstContactDate: '2027-03-01', source: i < 6 ? 'LinkedIn' : 'Recommandations', direction: i < 4 ? 'entrant' : 'sortant', stage: 'identifie' }; if (i < 5) C.setStage(c, 'rdv_planifie', '2027-03-05'); if (i < 4) C.setStage(c, 'rdv_realise', '2027-03-06'); if (i < 2) C.setStage(c, 'proposition', '2027-03-07'); if (i < 1) C.setStage(c, 'signe', '2027-03-10'); s.contacts.push(c); }
+test('activité de la période (volumes) et sources', () => {
+  const { s } = baseState();
+  for (let i = 0; i < 10; i++) { const c = { id: 'c' + i, firstContactDate: '2027-03-01', source: i < 6 ? 'LinkedIn' : 'Recommandations', direction: i < 4 ? 'entrant' : 'sortant' }; s.contacts.push(c); if (i < 5) { const o = addOpp(s, c.id, { stage: 'rdv_planifie', openedDate: '2027-03-01', date: '2027-03-05' }); if (i < 4) C.setStage(o, 'rdv_realise', '2027-03-06'); if (i < 2) C.setStage(o, 'proposition', '2027-03-07'); if (i < 1) C.setStage(o, 'signe', '2027-03-10'); } }
   s.activity['2027-03-02'] = { outreach: 20, replies: 5 };
   const f = C.funnel(s, '2027-03-01', '2027-03-31');
   assert.equal(f.newContacts, 10); assert.equal(f.inbound, 4); assert.equal(f.meetingsBooked, 5); assert.equal(f.meetingsHeld, 4); assert.equal(f.proposals, 2); assert.equal(f.signed, 1);
-  assert.equal(f.rates.leadToMeeting, 50); assert.equal(f.rates.proposalToSign, 50); assert.equal(f.rates.replyRate, 25);
+  assert.equal(f.replyRate, 25);
   assert.equal(f.avgCycleDays, 9);
+  const co = C.cohortConversion(s, { from: '2027-03-01', to: '2027-03-31' });
+  assert.equal(co.rates.contactToMeeting.value, 50); assert.equal(co.rates.proposalToSign.value, 50);
   const src = C.sourceStats(s, '2027-03-01', '2027-03-31');
   assert.equal(src.find(x => x.source === 'LinkedIn').contacts, 6);
 });
@@ -183,7 +195,7 @@ test('entonnoir et sources', () => {
 test('recommandations : règles transparentes et classement', () => {
   const { s, indiv } = baseState();
   Object.assign(s.settings.conversion, { leadToMeeting: 25, meetingHeld: 80, meetingToProposal: 50, proposalToSign: 40, averageBasket: 4500 });
-  s.contacts.push({ id: 'late', firstName: 'Relance', stage: 'interet', nextActionDate: '2027-03-01' });
+  s.contacts.push({ id: 'late', firstName: 'Relance', nextActionDate: '2027-03-01' }); addOpp(s, 'late', { stage: 'interet' });
   addClient(s, indiv, { end: '2027-04-01' });
   const r = C.recommendations(s, REF);
   assert.ok(r.length >= 3);

@@ -5,7 +5,8 @@ import { icon } from './icons.js';
 import { esc, frDateTime, today, frDate } from './util.js';
 import { toast, modal, confirmDialog, closeAllModals } from './ui.js';
 import { installTooltips } from './charts.js';
-import { APP_VERSION } from './schema.js';
+import { APP_VERSION, COLLECTIONS } from './schema.js';
+import { showMigrationReport } from './migrationui.js';
 import * as F from './forms.js';
 import dashboard from './views/dashboard.js';
 import pilotage from './views/pilotage.js';
@@ -17,7 +18,7 @@ import parametres from './views/parametres.js';
 
 const ROUTES = [
   { id: '', label: 'Tableau de bord', ic: 'dashboard', view: dashboard },
-  { id: 'pilotage', label: 'Pilotage commercial', ic: 'target', view: pilotage },
+  { id: 'pilotage', label: 'Objectifs et activités', ic: 'target', view: pilotage },
   { id: 'crm', label: 'CRM et pipeline', ic: 'users', view: crm },
   { id: 'clients', label: 'Clients', ic: 'briefcase', view: clients },
   { id: 'finances', label: 'Finances', ic: 'wallet', view: finances },
@@ -31,7 +32,7 @@ function parseRoute() {
   return { id: path || '', params: Object.fromEntries(new URLSearchParams(qs || '')) };
 }
 
-const LOGO = `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#063DAB"/><circle cx="24" cy="24" r="18.5" fill="none" stroke="#C3A136" stroke-width="1.4"/><text x="24" y="29.5" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-weight="700" font-size="15" fill="#fff" letter-spacing=".5">LP</text></svg>`;
+const LOGO = `<svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#063DAB"/><circle cx="24" cy="24" r="18.5" fill="none" stroke="#C3A136" stroke-width="1.4"/><text x="24" y="29.5" text-anchor="middle" font-family="Fraunces, Georgia, serif" font-weight="700" font-size="15" fill="#fff" letter-spacing=".5">LP</text></svg>`;
 
 function shell() {
   document.body.innerHTML = `
@@ -140,6 +141,9 @@ function bindGlobal() {
     if ((el = g('[data-edit-recurring]'))) { e.preventDefault(); return F.editExpense(el.dataset.editRecurring, true); }
     if ((el = g('[data-new-recurring]'))) { e.preventDefault(); return F.editExpense(null, true); }
     if ((el = g('[data-edit-movement]'))) { e.preventDefault(); return F.editMovement(el.dataset.editMovement); }
+    if ((el = g('[data-realize-movement]'))) { e.preventDefault(); return F.editMovement(null, { replaces: el.dataset.realizeMovement }); }
+    if ((el = g('[data-edit-opp]')) && !g('.modal')) { e.preventDefault(); return F.editOpportunity(el.dataset.editOpp); }
+    if ((el = g('[data-new-opp]')) && !g('.modal')) { e.preventDefault(); return F.editOpportunity(null, { contactId: el.dataset.newOpp }); }
     if ((el = g('[data-edit-action]'))) { e.preventDefault(); return F.editAction(el.dataset.editAction); }
     if ((el = g('[data-action-done]'))) {
       e.preventDefault(); const id = el.dataset.actionDone;
@@ -201,6 +205,41 @@ async function onboarding() {
   else location.hash = '#/parametres?vue=objectifs';
 }
 
+// ---------- Mise au nouveau format des données (migration protégée) ----------
+// Rien n'est modifié tant qu'une copie de sécurité complète n'a pas été créée et vérifiée.
+async function secureMigration() {
+  const pm = store.pendingMigration;
+  const view = document.getElementById('view');
+  view.innerHTML = `<div class="card"><h3>Mise à jour de vos données en attente</h3><p>Vos données n'ont pas été modifiées. Suivez la fenêtre affichée pour continuer.</p></div>`;
+  const done = await modal({
+    title: 'Nouvelle version : mise à jour de vos données', dismissible: false,
+    body: `<p>La version ${esc(APP_VERSION)} organise votre CRM par opportunité, suit vos objectifs par activité et calcule vos prévisions de façon plus juste. Vos données doivent être mises au nouveau format (format ${pm.from} vers ${pm.to}).</p>
+      <ol class="steps"><li><strong>Copie de sécurité complète</strong> de vos données actuelles${backup.dir ? ` dans votre dossier « ${esc(backup.info.folder || '')} » (sous-dossier versions)` : ' dans vos Téléchargements'}, puis relecture pour vérifier qu'elle est intacte.</li><li><strong>Conversion</strong> : aucune donnée n'est supprimée. Vos contrats, échéances, paiements, dépenses et contacts sont conservés.</li><li><strong>Rapport de contrôle</strong> : comparaison des chiffres avant et après, avec l'explication de chaque écart.</li></ol>
+      <p class="muted">Une deuxième copie de l'ancien format est aussi gardée dans le stockage de Chrome. Tant que vous ne cliquez pas, rien ne change.</p>`,
+    actions: [{ label: 'Créer la copie de sécurité et mettre à jour', kind: 'primary', icon: 'shield', onClick: async (close, root) => {
+      root.insertAdjacentHTML('beforeend', '<p class="muted" id="mig-wait">Copie de sécurité en cours...</p>');
+      let where;
+      try {
+        if (backup.dir && backup.info.status === 'permission') await backup.dir.requestPermission({ mode: 'readwrite' }).catch(() => {});
+        const r = await backup.snapshot(`migration-format-${pm.from}-vers-${pm.to}`, pm.original);
+        if (r.where === 'dossier') {
+          const text = await backup.readVersion(`versions/${r.name}`);
+          const { openBackup } = await import('./backupfile.js');
+          await openBackup(text, { key: backup.key });
+        }
+        where = r.where === 'dossier' ? `dans votre dossier de sauvegarde (versions/${r.name})` : `dans vos Téléchargements (${r.name})`;
+      } catch (e) {
+        root.querySelector('#mig-wait')?.remove();
+        throw new Error(`La copie de sécurité a échoué (${e.message || e}). Vos données n'ont pas été modifiées. Réessayez, ou téléchargez d'abord une sauvegarde depuis l'ancienne version.`);
+      }
+      close(where);
+    } }],
+  });
+  if (!done) return false;
+  const report = await store.applyMigration();
+  await showMigrationReport(report, done);
+  return true;
+}
 async function start() {
   shell();
   installTooltips();
@@ -211,16 +250,11 @@ async function start() {
   }
   if (navigator.storage && navigator.storage.persist) { try { const p = await navigator.storage.persist(); window.__persisted = p; } catch { /* ignore */ } }
   await backup.init();
-  if (store.pendingMigration) {
-    const pm = store.pendingMigration;
-    try { await backup.snapshot(`migration-format-${pm.from}-vers-${pm.to}`, pm.original); } catch (e) { console.warn(e); }
-    await store.applyMigration();
-    toast(`Vos données ont été mises au nouveau format (version ${pm.to}). Une copie de sécurité a été faite avant.`, 'success', 8000);
-  }
+  if (store.pendingMigration) { const ok = await secureMigration(); if (!ok) return; }
   // Purge automatique de la corbeille (éléments supprimés depuis plus de 30 jours)
   const limit = new Date(Date.now() - 30 * 86400000).toISOString();
-  const old = ['contacts', 'contracts', 'expenses', 'recurring', 'movements', 'actions'].some(k => store.state[k].some(x => x.deletedAt && x.deletedAt < limit));
-  if (old) await store.update(st => { for (const k of ['contacts', 'contracts', 'expenses', 'recurring', 'movements', 'actions']) st[k] = st[k].filter(x => !(x.deletedAt && x.deletedAt < limit)); const ids = new Set(st.contacts.map(c => c.id)); st.contracts = st.contracts.filter(k => ids.has(k.contactId)); });
+  const old = COLLECTIONS.some(k => (store.state[k] || []).some(x => x.deletedAt && x.deletedAt < limit));
+  if (old) await store.update(st => { for (const k of COLLECTIONS) st[k] = (st[k] || []).filter(x => !(x.deletedAt && x.deletedAt < limit)); const ids = new Set(st.contacts.map(c => c.id)); st.contracts = st.contracts.filter(k => ids.has(k.contactId)); st.opportunities = st.opportunities.filter(o => ids.has(o.contactId)); });
   store.onSaved = () => backup.schedule();
   store.onExternalChange = () => {};
   store.subscribe(() => render());

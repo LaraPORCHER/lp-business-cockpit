@@ -1,6 +1,7 @@
 // Lecture et écriture CSV compatibles Excel (version française) : séparateur « ; », UTF-8 avec BOM, décimales à virgule.
 import { normalize, parseFrDate, num, uid, frDate, today } from './util.js';
-import { STAGES } from './schema.js';
+import { STAGES, ACTIVITIES } from './schema.js';
+import { addDays } from './util.js';
 
 export function parseCSV(text) {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
@@ -39,11 +40,18 @@ export function toCSV(headers, rows) {
 }
 
 // ---------- Modèles d'import ----------
-export const CONTACT_COLUMNS = ['Prénom', 'Nom', 'Entreprise', 'Activité', 'Email', 'Téléphone', 'Source', 'Entrant ou sortant', 'Date premier contact', 'Étape', 'Besoin', 'Montant potentiel', 'Probabilité', 'Prochaine action', 'Date de relance', 'Notes'];
-export const CONTRACT_COLUMNS = ['Prénom', 'Nom', 'Entreprise', 'Email', 'Téléphone', 'Source', 'Offre', 'Montant HT', 'Taux TVA', 'Date de signature', 'Date de début', 'Date de fin', 'Modalité de paiement', 'Nombre de mensualités', 'Échéances déjà encaissées', 'Séances prévues', 'Séances réalisées', 'Groupe', 'Notes'];
+// « Secteur » (anciennement « Activité ») = secteur d'activité du contact. « Activité économique » = l'un des 4 moteurs.
+export const CONTACT_COLUMNS = ['Prénom', 'Nom', 'Entreprise', 'Secteur', 'Email', 'Téléphone', 'Source', 'Entrant ou sortant', 'Date premier contact', 'Étape', 'Offre', 'Besoin', 'Montant potentiel', 'Probabilité', 'Prochaine action', 'Date de relance', 'Notes'];
+export const CONTRACT_COLUMNS = ['Prénom', 'Nom', 'Entreprise', 'Email', 'Téléphone', 'Source', 'Offre', 'Activité économique', 'Montant HT', 'Taux TVA', 'Date de signature', 'Date de début', 'Date de fin', 'Modalité de paiement', 'Nombre de mensualités', 'Échéances déjà encaissées', 'Séances prévues', 'Séances réalisées', 'Groupe', 'Notes'];
 export function templateCSV(kind) {
-  if (kind === 'contacts') return toCSV(CONTACT_COLUMNS, [['Exemple', 'Fictif', 'Société Exemple', 'Conseil', 'exemple@exemple.fr', '0600000000', 'LinkedIn', 'entrant', frDate(today()), 'Intérêt exprimé', 'Structurer sa prospection', '3000', '30', 'Envoyer un message', frDate(today()), 'Ligne d\'exemple à supprimer']]);
-  return toCSV(CONTRACT_COLUMNS, [['Exemple', 'Fictif', 'Société Exemple', 'exemple@exemple.fr', '', 'Recommandations', 'Accompagnement individuel 6 mois', '3000', '20', '15/09/2026', '01/10/2026', '31/03/2027', 'mensuel', '6', '3', '12', '6', '', 'Ligne d\'exemple à supprimer']]);
+  const t = today();
+  if (kind === 'contacts') return toCSV(CONTACT_COLUMNS, [['Exemple', 'Fictif', 'Société Exemple', 'Conseil', 'exemple@exemple.fr', '0600000000', 'LinkedIn', 'entrant', frDate(t), 'Intérêt exprimé', '', 'Structurer sa prospection', '3000', '30', 'Envoyer un message', frDate(t), 'Ligne d\'exemple à supprimer']]);
+  return toCSV(CONTRACT_COLUMNS, [['Exemple', 'Fictif', 'Société Exemple', 'exemple@exemple.fr', '', 'Recommandations', 'Nom exact d\'une de vos offres', '', '3000', '20', frDate(addDays(t, -120)), frDate(addDays(t, -105)), '', 'mensuel', '6', '3', '12', '6', '', 'Ligne d\'exemple à supprimer (Activité économique vide = celle de l\'offre)']]);
+}
+function activityFromLabel(l) {
+  const n = normalize(l); if (!n) return null;
+  const a = ACTIVITIES.find(x => normalize(x.label) === n || normalize(x.short) === n || x.id === n);
+  return a ? a.id : undefined;
 }
 
 const pick = (rec, ...names) => {
@@ -72,7 +80,7 @@ export function analyseImport(kind, text, state) {
     const errors = []; const warn = [];
     const c = {
       firstName: pick(rec, 'Prénom', 'Prenom'), lastName: pick(rec, 'Nom'), company: pick(rec, 'Entreprise', 'Société'),
-      activity: pick(rec, 'Activité'), email: pick(rec, 'Email', 'E-mail', 'Mail'), phone: pick(rec, 'Téléphone', 'Tel'),
+      sector: pick(rec, 'Secteur', 'Activité'), email: pick(rec, 'Email', 'E-mail', 'Mail'), phone: pick(rec, 'Téléphone', 'Tel'),
       source: pick(rec, 'Source'),
     };
     if (!c.firstName && !c.lastName && !c.company) errors.push('Nom, prénom ou entreprise obligatoire');
@@ -85,6 +93,8 @@ export function analyseImport(kind, text, state) {
       const dir = normalize(pick(rec, 'Entrant ou sortant')); c.direction = dir.startsWith('entr') ? 'entrant' : 'sortant';
       const st = pick(rec, 'Étape', 'Etape'); c.stage = st ? stageFromLabel(st) : 'identifie'; if (st && !c.stage) { errors.push(`Étape inconnue (${st})`); }
       c.need = pick(rec, 'Besoin');
+      const offName = pick(rec, 'Offre');
+      if (offName) { const of = state.settings.offers.find(o => normalize(o.name) === normalize(offName)); if (of) c.offerId = of.id; else warn.push(`Offre « ${offName} » introuvable : ignorée`); }
       const amt = pick(rec, 'Montant potentiel'); c.amount = amt ? num(amt) : null; if (amt && c.amount === null) errors.push(`Montant invalide (${amt})`);
       const pr = pick(rec, 'Probabilité'); c.probability = pr ? num(pr.replace('%', '')) : null; if (pr && (c.probability === null || c.probability < 0 || c.probability > 100)) errors.push('Probabilité entre 0 et 100');
       c.nextAction = pick(rec, 'Prochaine action');
@@ -95,6 +105,7 @@ export function analyseImport(kind, text, state) {
       const offer = state.settings.offers.find(o => normalize(o.name) === normalize(offerName)) || state.settings.offers.find(o => offerName && normalize(o.name).includes(normalize(offerName)));
       if (!offer) errors.push(`Offre introuvable (${offerName || 'vide'}) : créez-la d'abord dans Paramètres > Offres`);
       const k = { offerId: offer ? offer.id : null };
+      const actL = pick(rec, 'Activité économique'); k.activity = activityFromLabel(actL) || null; if (actL && activityFromLabel(actL) === undefined) errors.push(`Activité économique inconnue (${actL}) : ${ACTIVITIES.map(a => a.label).join(', ')}`);
       const amt = pick(rec, 'Montant HT'); k.amountHT = num(amt); if (!(k.amountHT > 0)) errors.push('Montant HT obligatoire et positif');
       const tv = pick(rec, 'Taux TVA'); k.tvaRate = tv === '' ? (offer ? offer.tvaRate : state.settings.tva.defaultRate) : num(tv.replace('%', '')); if (k.tvaRate === null) errors.push('Taux de TVA invalide');
       for (const [field, label, req] of [['signDate', 'Date de signature', false], ['startDate', 'Date de début', true], ['endDate', 'Date de fin', false]]) {

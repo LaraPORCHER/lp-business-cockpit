@@ -28,6 +28,7 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, l
 // de fichiers privé de Chrome (OPFS), qui offre exactement la même API d'écriture que le dossier réel.
 await ctx.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('dossier-test-sauvegardes', { create: true }); });
 const page = await ctx.newPage();
+page.setDefaultTimeout(8000);
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 page.on('dialog', d => { errors.push('dialogue natif inattendu: ' + d.message()); d.dismiss(); });
@@ -92,7 +93,7 @@ await check('CRM : création d\'un contact avec contrôle des champs obligatoire
   assert((await toastText()).includes('corriger'), 'contact vide accepté');
   await fill('firstName', 'Alice'); await fill('lastName', 'Testeuse'); await fill('company', 'Société Test');
   await page.selectOption('.modal [name=source]', 'Recommandations'); await page.selectOption('.modal [name=direction]', 'entrant');
-  await page.selectOption('.modal [name=stage]', 'rdv_planifie'); await fill('nextAction', 'RDV découverte');
+  await page.selectOption('.modal [name=o_stage]', 'rdv_planifie'); await fill('nextAction', 'RDV découverte');
   await page.locator('.modal [name=nextActionDate]').fill(new Date().toISOString().slice(0, 10));
   await modalBtn('Enregistrer').click(); await page.waitForTimeout(300);
   assert(await page.locator('.kcol[data-stage=rdv_planifie] .kcard').count() === 1, 'carte absente du Kanban');
@@ -121,7 +122,7 @@ await check('CRM : glisser-déposer d\'une carte vers « Proposition transmise �
 await check('CRM : déplacement par le menu de la carte (alternative au glisser-déposer)', async () => {
   await page.selectOption('.kcol[data-stage=proposition] .kcard select', 'reflexion'); await page.waitForTimeout(400);
   assert(await page.locator('.kcol[data-stage=reflexion] .kcard').count() === 1, 'non déplacé');
-  const sd = await page.evaluate(async () => (await import('./js/store.js')).store.state.contacts[0].stageDates);
+  const sd = await page.evaluate(async () => (await import('./js/store.js')).store.state.opportunities[0].stageDates);
   assert(sd.rdv_planifie && sd.rdv_realise && sd.proposition && sd.reflexion, JSON.stringify(sd));
 });
 
@@ -139,8 +140,8 @@ await check('Signature : le contact devient client sans ressaisie (contrat prér
 
 await check('Échéancier : enregistrement d\'un encaissement', async () => {
   await go('#/finances?vue=echeances&filtre=toutes');
-  await page.locator('[data-pay]').first().click(); await page.waitForSelector('.modal [name=paidTTC]');
-  assert((await page.inputValue('.modal [name=paidTTC]')).replace(/\s/g, '') === '900', 'TTC proposé : ' + await page.inputValue('.modal [name=paidTTC]'));
+  await page.locator('[data-pay]').first().click(); await page.waitForSelector('.modal [name=amountTTC]');
+  assert((await page.inputValue('.modal [name=amountTTC]')).replace(/\s/g, '') === '900', 'TTC proposé : ' + await page.inputValue('.modal [name=amountTTC]'));
   await modalBtn('Valider').click(); await page.waitForTimeout(300);
   assert((await page.textContent('#view')).includes('Encaissée'), 'statut non mis à jour');
   await shot('04-echeances');
@@ -162,14 +163,14 @@ await check('Compteurs d\'activité du jour (+1 / -1)', async () => {
 });
 
 await check('Pilotage : calculateur inversé interactif', async () => {
-  await go('#/pilotage');
+  await go('#/pilotage?vue=calcul');
   const out1 = await page.textContent('#calc-out');
   assert(out1.includes('Clients à signer'), out1.slice(0, 120));
   await page.locator('[data-calc=proposalToSign]').fill('80'); await page.waitForTimeout(100);
   const out2 = await page.textContent('#calc-out');
   assert(out1 !== out2, 'le calcul ne réagit pas');
   await shot('06-pilotage');
-  await go('#/pilotage?vue=acquisition'); assert((await page.textContent('#view')).includes('Entonnoir'), 'onglet acquisition');
+  await go('#/pilotage?vue=acquisition'); assert((await page.textContent('#view')).includes('Conversion des opportunités'), 'onglet acquisition');
 });
 
 await check('Plan d\'action : création d\'une action, case cochée, priorités hebdomadaires', async () => {
@@ -260,14 +261,81 @@ await check('Import CSV de contrats 2026 avec aperçu et contrôle des doublons'
   assert(t.includes('Contact existant') && t.includes('Erreur'), 'aperçu incomplet');
   assert(await page.locator('.modal [data-row="2"]').isDisabled(), 'ligne en erreur sélectionnable');
   await modalBtn('Importer la sélection').click(); await page.waitForTimeout(600);
-  const s = await page.evaluate(async () => { const st = (await import('./js/store.js')).store.state; return { c: st.contacts.filter(x => !x.deletedAt).length, k: st.contracts.length, paid: st.contracts.map(k => k.installments.filter(i => i.paidAt).length) }; });
-  assert(s.c === 2 && s.k === 3, JSON.stringify(s));
+  const s = await page.evaluate(async () => { const st = (await import('./js/store.js')).store.state; return { c: st.contacts.filter(x => !x.deletedAt).length, k: st.contracts.length, paid: st.contracts.map(k => k.installments.filter(i => i.paidAt).length), linked: st.contracts.every(k => k.opportunityId && st.opportunities.some(o => o.id === k.opportunityId && o.status === 'gagnee')) }; });
+  assert(s.c === 2 && s.k === 3 && s.linked, JSON.stringify(s));
 });
 
 await check('Export CSV compatible Excel', async () => {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-csv=contrats]')]);
   const p = join(OUT, dl.suggestedFilename()); await dl.saveAs(p); const txt = readFileSync(p, 'utf8');
   assert(txt.charCodeAt(0) === 0xfeff && txt.split('\r\n')[0].includes(';'), 'format CSV');
+});
+
+await check('V2 : paiement partiel puis solde d\'une échéance', async () => {
+  await go('#/finances?vue=echeances&filtre=toutes');
+  await page.locator('button[data-pay]', { hasText: 'Encaisser' }).first().click(); await page.waitForSelector('.modal [name=amountTTC]');
+  await page.locator('.modal [name=amountTTC]').fill('400'); await modalBtn('Valider').click(); await page.waitForTimeout(300);
+  assert((await page.textContent('#view')).includes('Paiement partiel'), 'statut partiel absent');
+  const st1 = await page.evaluate(async () => { const s = (await import('./js/store.js')).store.state; const i = s.contracts.flatMap(k => k.installments).find(x => (x.payments || []).length && !x.paidAt); return i && { n: i.payments.length, paid: i.paidTTC }; });
+  assert(st1 && st1.n === 1 && st1.paid === 400, JSON.stringify(st1));
+  await page.locator('button[data-pay]', { hasText: 'Encaisser' }).first().click(); await page.waitForSelector('.modal [name=amountTTC]');
+  assert((await page.inputValue('.modal [name=amountTTC]')).replace(/\s/g, '') === '500', 'reste proposé : ' + await page.inputValue('.modal [name=amountTTC]'));
+  await modalBtn('Valider').click(); await page.waitForTimeout(300);
+  const st2 = await page.evaluate(async () => (await import('./js/store.js')).store.state.contracts.flatMap(k => k.installments).filter(x => (x.payments || []).length === 2 && x.paidAt).length);
+  assert(st2 === 1, 'échéance non soldée après deux paiements');
+  await shot('16-paiement-partiel');
+});
+
+await check('V2 : nouvelle opportunité de renouvellement pour un client (fiche contact), visible dans le pipeline', async () => {
+  await go('#/crm'); await page.locator('.kcol[data-stage=signe] [data-view-contact]').first().click();
+  await modalBtn('Nouvelle opportunité').click(); await page.waitForSelector('.modal [name=kind]');
+  assert((await page.inputValue('.modal [name=kind]')) === 'renouvellement', 'type par défaut : ' + await page.inputValue('.modal [name=kind]'));
+  await page.selectOption('.modal [name=stage]', 'proposition'); await fill('amount', '3000');
+  await modalBtn('Enregistrer').click(); await page.waitForTimeout(400);
+  assert(await page.locator('.kcol[data-stage=proposition] .kind-tag').count() >= 1, 'carte renouvellement absente');
+  const o = await page.evaluate(async () => { const s = (await import('./js/store.js')).store.state; return s.opportunities.filter(x => !x.deletedAt && x.kind === 'renouvellement').map(x => [x.status, x.stage, x.amount]); });
+  assert(o.some(x => x[0] === 'ouverte' && x[1] === 'proposition' && x[2] === 3000), JSON.stringify(o));
+  await shot('17-crm-renouvellement');
+});
+
+await check('V2 : objectifs par activité et tableau « Objectifs et activités »', async () => {
+  await go('#/parametres?vue=objectifs');
+  await page.locator('.act-details summary').first().click();
+  await formFill('a_individuel_annualCA', '50000'); await page.locator('.act-details summary').nth(1).click(); await formFill('a_entreprises_annualCA', '25000');
+  await page.click('form[data-form=objectifs] button[type=submit]'); await page.waitForTimeout(300);
+  const t = await page.evaluate(async () => (await import('./js/store.js')).store.state.settings.activityTargets);
+  assert(t.individuel.annualCA === 50000 && t.entreprises.annualCA === 25000, JSON.stringify(t));
+  await go('#/pilotage'); const txt = await page.textContent('#view');
+  assert(txt.includes('Mes activités') && /50\s000/.test(txt) && txt.includes('Clients restant à signer'), 'tableau par activité');
+  assert(txt.includes('diffère de l\'objectif global'), 'écart objectifs non signalé');
+  await shot('18-objectifs-activites');
+  await go('#/pilotage?vue=calcul&activite=individuel'); assert((await page.textContent('#calc-out')).length > 20, 'calculateur activité');
+});
+
+await check('V2 : cohorte Les Pépites (création, places, alerte de minimum)', async () => {
+  await go('#/clients?vue=pepites'); await page.click('[data-new-cohort]');
+  await fill('name', 'Cohorte test'); await page.locator('.modal [name=startDate]').fill(new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10));
+  await fill('minParticipants', '4'); await fill('maxParticipants', '8');
+  await modalBtn('Enregistrer').click(); await page.waitForTimeout(300);
+  assert((await page.textContent('#view')).includes('Cohorte test'), 'cohorte absente');
+  await go('#/'); assert((await page.textContent('#view')).includes('Cohorte « Cohorte test »'), 'alerte de minimum absente');
+});
+
+await check('V2 : Brief stratégique anonymisé par défaut (aucun nom de client), nominatif sur choix', async () => {
+  await go('#/parametres?vue=brief'); await page.waitForSelector('#brief-preview');
+  const anon = await page.textContent('#brief-preview');
+  assert(anon.includes('# Brief stratégique LP') && !anon.includes('Testeuse') && !anon.includes('Société Test') && !anon.includes('bob@exemple.fr'), 'anonymisation');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-brief-dl=md]')]);
+  const p = join(OUT, dl.suggestedFilename()); await dl.saveAs(p); assert(!readFileSync(p, 'utf8').includes('Testeuse'), 'fichier téléchargé non anonymisé');
+  await page.selectOption('[data-brief-form] [name=level]', 'nominatif'); await page.waitForTimeout(200);
+  const nom = await page.textContent('#brief-preview');
+  assert(nom.includes('Testeuse') && !nom.includes('bob@exemple.fr'), 'nominatif');
+  await shot('19-brief');
+});
+
+await check('V2 : polices de la charte chargées (Fraunces pour les titres, Manrope pour le texte)', async () => {
+  const f = await page.evaluate(async () => { await document.fonts.ready; return { h1: getComputedStyle(document.querySelector('#page-title')).fontFamily, body: getComputedStyle(document.body).fontFamily, ok: document.fonts.check('700 20px Fraunces') && document.fonts.check('400 14px Manrope') }; });
+  assert(f.h1.startsWith('Fraunces') && f.body.startsWith('Manrope') && f.ok, JSON.stringify(f));
 });
 
 await check('Mode démonstration séparé : données fictives puis retour aux données réelles intactes', async () => {
@@ -303,6 +371,77 @@ await check('Perte d\'autorisation du dossier de sauvegarde : alerte visible', a
   assert((await page.textContent('#banners')).includes('Réactiver la sauvegarde'), 'bannière absente');
   assert((await page.textContent('#backup-status')).includes('Autorisation'), 'statut absent');
   await shot('15-alerte-autorisation');
+});
+
+await check('V2 : migration d\'une base au format 1 (copie de sécurité vérifiée, rapport, aucune perte)', async () => {
+  const { buildV1Fixture } = await import('../fixtures/v1-fictif.mjs');
+  const v1 = buildV1Fixture();
+  const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris', acceptDownloads: true });
+  await ctx2.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('dossier-migration', { create: true }); });
+  const p2 = await ctx2.newPage(); p2.setDefaultTimeout(8000);
+  const errs2 = []; p2.on('pageerror', e => errs2.push(e.message)); p2.on('console', m => { if (m.type() === 'error') errs2.push(m.text()); });
+  await p2.goto(URL0); await p2.waitForSelector('.modal h2');
+  // Simule une installation version 1 existante : base au format 1 et dossier de sauvegarde déjà choisi
+  await p2.evaluate(async st => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('dossier-migration', { create: true });
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('lp-business-cockpit', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    await new Promise((res, rej) => { const t = db.transaction(['data', 'kv'], 'readwrite'); t.objectStore('data').put(st, 'state'); t.objectStore('kv').put(dir, 'backupDir'); t.oncomplete = res; t.onerror = () => rej(t.error); });
+  }, v1);
+  await p2.reload(); await p2.waitForSelector('.modal h2');
+  assert((await p2.textContent('.modal h2')).includes('mise à jour de vos données'), await p2.textContent('.modal h2'));
+  const before = await p2.evaluate(async () => { const { store } = await import('./js/store.js'); return store.pendingMigration && store.pendingMigration.from; });
+  assert(before === 1, 'migration non détectée');
+  await p2.screenshot({ path: join(OUT, '20-migration-demande.png') });
+  await p2.locator('.modal-foot button', { hasText: 'Créer la copie de sécurité' }).click();
+  await p2.waitForSelector('.modal h2:has-text("Rapport de migration")', { timeout: 10000 });
+  const rep = await p2.textContent('.modal');
+  assert(rep.includes('Aucune perte de données'), rep.slice(0, 300));
+  await p2.screenshot({ path: join(OUT, '21-migration-rapport.png') });
+  await p2.locator('.modal-foot button', { hasText: 'Continuer' }).click();
+  const r = await p2.evaluate(async () => {
+    const { store } = await import('./js/store.js'); const s = store.state;
+    const copy = await store.readPreMigrationCopy(1);
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('dossier-migration'); const v = await dir.getDirectoryHandle('versions'); const names = []; for await (const [n] of v.entries()) names.push(n);
+    return { schema: s.meta.schemaVersion, contacts: s.contacts.length, contracts: s.contracts.length, opps: s.opportunities.length, copy: copy && copy.meta.schemaVersion, names, report: !!s.meta.lastMigrationReport };
+  });
+  assert(r.schema === 2 && r.contacts === v1.contacts.length && r.contracts === v1.contracts.length && r.opps > 0, JSON.stringify(r));
+  assert(r.copy === 1 && r.report && r.names.some(n => n.startsWith('cockpit-avant-migration-format-1-vers-2')), JSON.stringify(r));
+  await p2.evaluate(() => { location.hash = '#/crm'; }); await p2.waitForTimeout(300);
+  assert(await p2.locator('.kcard').count() > 5, 'CRM vide après migration');
+  for (const h of ['#/', '#/pilotage', '#/clients?vue=pepites', '#/finances?vue=echeances&filtre=toutes', '#/parametres?vue=apropos']) { await p2.evaluate(x => { location.hash = x; }, h); await p2.waitForTimeout(250); assert(!(await p2.textContent('#view')).includes('Erreur d\'affichage'), 'erreur d\'affichage ' + h); }
+  assert((await p2.textContent('#view')).includes('Dernière mise au nouveau format'), 'rapport non consultable');
+  assert(errs2.length === 0, errs2.join('\n'));
+  await ctx2.close();
+});
+
+await check('V2 : performances avec 3 000 contacts et 600 contrats (affichage de chaque écran)', async () => {
+  const ctx3 = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR' });
+  const p3 = await ctx3.newPage(); p3.setDefaultTimeout(15000);
+  await p3.goto(URL0); await p3.waitForSelector('.modal h2');
+  const times = await p3.evaluate(async () => {
+    const { store } = await import('./js/store.js'); const C = await import('./js/calc.js');
+    await store.update(s => {
+      s.meta.onboarded = true; const off = s.settings.offers.find(o => o.kind === 'individuel'); off.priceHT = 4000; off.installments = 6; off.durationMonths = 6;
+      const y = s.settings.year;
+      for (let i = 0; i < 3000; i++) {
+        const d = `${y}-${String(1 + (i % 11)).padStart(2, '0')}-${String(1 + (i % 27)).padStart(2, '0')}`;
+        s.contacts.push({ id: 'c' + i, firstName: 'Fictif' + i, lastName: 'Perf', company: 'Société ' + (i % 200), source: s.settings.sources[i % 5], firstContactDate: d, nextActionDate: i % 4 ? null : d, history: [{ id: 'h' + i, date: d, type: 'Message', text: 'x' }] });
+        if (i % 3 === 0) { const o = { id: 'o' + i, contactId: 'c' + i, kind: 'nouvelle', offerId: off.id, source: '', stage: 'identifie', status: 'ouverte', stageDates: {}, openedDate: d }; C.setStage(o, ['relation', 'interet', 'rdv_planifie', 'rdv_realise', 'proposition', 'non_signe'][i % 6], d); s.opportunities.push(o); }
+      }
+      for (let i = 0; i < 600; i++) { const d = `${y}-${String(1 + (i % 9)).padStart(2, '0')}-10`; const id = 'k' + i; const o = { id: 'w' + i, contactId: 'c' + (i * 5 + 1), kind: 'nouvelle', offerId: off.id, stage: 'signe', status: 'gagnee', stageDates: { signe: d }, openedDate: d, closedDate: d, contractId: id }; s.opportunities.push(o); s.contracts.push({ id, contactId: 'c' + (i * 5 + 1), opportunityId: o.id, offerId: off.id, amountHT: 4000, tvaRate: 20, signDate: d, startDate: d, endDate: null, paymentMode: 'mensuel', status: 'en_cours', installments: C.buildInstallments({ amountHT: 4000, tvaRate: 20, startDate: d, mode: 'mensuel', count: 6 }) }); }
+    });
+    const out = {};
+    for (const h of ['#/', '#/pilotage', '#/pilotage?vue=calcul', '#/pilotage?vue=acquisition', '#/crm', '#/clients', '#/finances', '#/finances?vue=previsionnel', '#/finances?vue=echeances', '#/plan', '#/parametres?vue=brief']) {
+      const t0 = performance.now(); location.hash = h; await new Promise(r => setTimeout(r, 0)); await new Promise(r => requestAnimationFrame(() => r()));
+      out[h] = Math.round(performance.now() - t0);
+    }
+    return out;
+  });
+  writeFileSync(join(OUT, 'performances.json'), JSON.stringify(times, null, 1));
+  console.log('     temps d\'affichage (ms) : ' + Object.entries(times).map(([k, v]) => `${k} ${v}`).join(' · '));
+  const slow = Object.entries(times).filter(([, v]) => v > 600);
+  assert(!slow.length, 'écrans trop lents : ' + JSON.stringify(slow));
+  await ctx3.close();
 });
 
 await check('Manifeste d\'installation valide (installable dans Chrome)', async () => {

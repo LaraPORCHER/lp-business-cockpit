@@ -1,8 +1,8 @@
 // Données de démonstration FICTIVES, stockées dans une base séparée. Aucune donnée réelle.
 import { store } from './store.js';
-import { emptyState } from './schema.js';
+import { emptyState, migrate, hydrate } from './schema.js';
 import { uid, today, addDays, addMonths, ttc } from './util.js';
-import { setStage, buildInstallments } from './calc.js';
+import { setStage, buildInstallments, syncInstallment } from './calc.js';
 
 export function buildDemoState(ref = today()) {
   const st = emptyState({ demo: true });
@@ -51,7 +51,7 @@ export function buildDemoState(ref = today()) {
       const start = addDays(first, 14);
       const amount = o.kind === 'collectif' ? [1500, 1300, 1700][i % 3] : o.priceHT;
       const inst = buildInstallments({ amountHT: amount, tvaRate: 20, startDate: start, mode: o.paymentMode, count: o.installments });
-      inst.forEach(x => { if (x.dueDate < ref && !(i === 3 && x.dueDate > addDays(ref, -20))) { x.invoicedAt = x.dueDate; x.paidAt = addDays(x.dueDate, 2) < ref ? addDays(x.dueDate, 2) : x.dueDate; x.paidTTC = ttc(x.amountHT, 20); } });
+      inst.forEach(x => { if (x.dueDate < ref && !(i === 3 && x.dueDate > addDays(ref, -20))) { x.invoicedAt = x.dueDate; x.paidAt = addDays(x.dueDate, 2) < ref ? addDays(x.dueDate, 2) : x.dueDate; x.paidTTC = ttc(x.amountHT, 20); x.payments = [{ id: uid('pay'), date: x.paidAt, amountTTC: x.paidTTC }]; } });
       st.contracts.push({ id: uid('ctr'), contactId: c.id, offerId: o.id, amountHT: amount, tvaRate: 20, signDate: c.stageDates.signe, startDate: start, endDate: addDays(addMonths(start, o.durationMonths || 1), -1), paymentMode: o.paymentMode, installmentsCount: inst.length, sessionsPlanned: o.sessions, sessionsDone: Math.min(o.sessions || 0, Math.max(0, Math.floor((ages[i] - 14) / 15))), nextSession: addDays(ref, (i % 6) + 1), status: 'en_cours', groupName: o.kind === 'collectif' ? 'Pépites démo' : '', notes: 'Contrat fictif', installments: inst, createdAt: new Date().toISOString() });
     }
   });
@@ -71,6 +71,40 @@ export function buildDemoState(ref = today()) {
   act('Mettre à jour la page de vente (exemple)', 'structuration', 4, 2, 2);
   act('Préparer la déclaration de TVA (exemple)', 'admin', 3, 2, 1);
   for (let d = 0; d < 10; d++) st.activity[addDays(ref, -d)] = { outreach: (d * 7) % 5, replies: d % 3 === 0 ? 1 : 0 };
+  // Les données ci-dessus sont décrites au format 1 puis converties par la migration officielle :
+  // la démonstration exerce ainsi le même chemin que les données réelles.
+  st.meta.schemaVersion = 1; delete st.opportunities; delete st.cohorts;
+  const v2 = hydrate(migrate(st));
+  return enrichV2(v2, ref);
+}
+
+// Éléments propres à la version 2 (fictifs) : objectifs par activité, cohortes, renouvellement, paiement partiel, dates prévues
+function enrichV2(st, ref) {
+  const s = st.settings;
+  Object.assign(s.activityTargets.individuel, { annualCA: 52000 });
+  Object.assign(s.activityTargets.entreprises, { annualCA: 21000 });
+  Object.assign(s.activityTargets.pepites, { annualCA: 12000 });
+  Object.assign(s.activityTargets.complementaires, { annualCA: 5000 });
+  s.work.weeksOffPerYear = 6;
+  const co = st.cohorts.find(c => c.name === 'Pépites démo');
+  if (co) Object.assign(co, { minParticipants: 3, maxParticipants: 8, notes: 'Cohorte fictive' });
+  const next = { id: uid('coh'), name: 'Pépites démo printemps', startDate: addDays(ref, 40), endDate: addDays(addMonths(addDays(ref, 40), 6), -1), minParticipants: 4, maxParticipants: 8, notes: 'Cohorte fictive à remplir', createdAt: new Date().toISOString() };
+  st.cohorts.push(next);
+  const open = st.opportunities.filter(o => o.status === 'ouverte');
+  open.forEach((o, i) => { if (i % 2 === 0) { o.expectedSignDate = addDays(ref, 10 + i * 6); o.expectedStartDate = addDays(ref, 25 + i * 6); } });
+  const pepOffer = s.offers.find(o => o.kind === 'collectif');
+  const inter = open.find(o => o.stage === 'interet');
+  if (inter && pepOffer) Object.assign(inter, { offerId: pepOffer.id, cohortId: next.id, notes: 'Intéressée par la prochaine cohorte (fictif)' });
+  // Renouvellement en discussion pour un client
+  const client = st.contacts.find(c => st.contracts.some(k => k.contactId === c.id));
+  if (client) {
+    const k = st.contracts.find(x => x.contactId === client.id);
+    const o = { id: uid('opp'), contactId: client.id, kind: 'renouvellement', offerId: k.offerId, activity: null, source: client.source, stage: 'identifie', status: 'ouverte', amount: null, probability: null, expectedSignDate: addDays(ref, 20), expectedStartDate: addDays(ref, 35), paymentMode: null, installmentsCount: null, stageDates: {}, openedDate: addDays(ref, -10), closedDate: null, lostReason: '', contractId: null, cohortId: null, notes: 'Suite d\'accompagnement (fictif)', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    setStage(o, 'proposition', addDays(ref, -4)); st.opportunities.push(o); k.renewalHandled = true;
+  }
+  // Paiement partiel sur une échéance passée
+  const withPaid = st.contracts.find(k => k.installments.filter(i => i.paidAt).length >= 2);
+  if (withPaid) { const i = withPaid.installments.filter(x => x.paidAt).pop(); i.payments = [{ id: uid('pay'), date: i.paidAt, amountTTC: Math.round(i.paidTTC / 2) }]; i.paidAt = null; syncInstallment(i, withPaid); }
   return st;
 }
 function C_offer(st, id) { return st.settings.offers.find(o => o.id === id); }
