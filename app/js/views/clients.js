@@ -3,7 +3,7 @@ import * as C from '../calc.js';
 import { kpi, section, tabs, badge, progress, toast } from '../ui.js';
 import { eur, esc, frDate, nb, diffDays, monthKey, addMonthKey, monthStart, monthEnd, monthLabel } from '../util.js';
 import { CONTRACT_STATUS, activityLabel } from '../schema.js';
-import { editCohort, proposeRenewal } from '../forms.js';
+import { editCohort, proposeRenewal, editContract } from '../forms.js';
 import { barChart, COLORS } from '../charts.js';
 import { icon } from '../icons.js';
 
@@ -87,7 +87,11 @@ export default {
         `<table class="table compact"><thead><tr><th>Mois</th>${months.map(m => `<th class="num">${monthLabel(m.key, true)}</th>`).join('')}</tr></thead><tbody><tr><td>Clients individuels</td>${months.map(m => `<td class="num">${m.indiv}</td>`).join('')}</tr><tr><td>Places libres</td>${months.map(m => `<td class="num ${m.free !== null && m.free > 0 ? 'gold' : ''}">${m.free === null ? '–' : m.free}</td>`).join('')}</tr><tr><td>Heures</td>${months.map(m => `<td class="num ${maxH && m.hours > maxH * (s.settings.alerts.overloadPct || 90) / 100 ? 'late' : ''}">${nb(m.hours)}</td>`).join('')}</tr></tbody></table>
         <p class="hint">Heures calculées avec le champ « heures par mois » de chaque offre (Paramètres > Offres), ou du contrat s'il est renseigné. Une cohorte Pépites compte une seule fois. Capacité : Paramètres > Commercial.</p>`);
     }
-    return kp + t + body;
+    // Clients signés dont le contrat n'est pas encore saisi : ils restent visibles ici
+    const seen = new Set();
+    const pending = C.liveOpps(s).filter(o => o.stage === 'signe' && !o.contractId).sort((a, b) => String(b.closedDate || '').localeCompare(String(a.closedDate || ''))).filter(o => { const c = C.contactById(s, o.contactId); if (!c || c.deletedAt || seen.has(o.contactId)) return false; seen.add(o.contactId); return true; });
+    const pend = pending.length ? section(`${icon('alert', 18)} Signés sans contrat saisi ${badge(String(pending.length), 'warning')}`, `<ul class="list">${pending.map(o => { const c = C.contactById(s, o.contactId); return `<li><div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a><div class="small muted">${esc([c.company, (C.offerById(s, o.offerId) || {}).name].filter(Boolean).join(' · '))}${o.closedDate ? ` · signé le ${frDate(o.closedDate)}` : ''}</div></div><div class="list-right"><button class="btn btn-sm btn-primary" data-contract-for="${o.id}">${icon('plus', 14)}Saisir le contrat</button></div></li>`; }).join('')}</ul><p class="hint">Ces clients sont signés dans le CRM. Saisir le montant, les dates et le paiement les ajoute au chiffre d'affaires, à l'échéancier et à la trésorerie.</p>`) : '';
+    return kp + pend + t + body;
   },
   bind(root, ctx) {
     const sd = root.querySelector('#show-done'); if (sd) sd.addEventListener('change', () => { const p = new URLSearchParams(location.hash.split('?')[1] || ''); if (sd.checked) p.set('termines', '1'); else p.delete('termines'); location.hash = '#/clients?' + p.toString(); });
@@ -97,6 +101,7 @@ export default {
     }));
     root.querySelectorAll('[data-renew]').forEach(b => b.addEventListener('click', () => proposeRenewal(b.dataset.renew)));
     root.querySelectorAll('[data-cohort]').forEach(b => b.addEventListener('click', e => { e.preventDefault(); editCohort(b.dataset.cohort); }));
+    root.querySelectorAll('[data-contract-for]').forEach(b => b.addEventListener('click', () => { const o = C.oppById(ctx.state, b.dataset.contractFor); editContract(null, { contactId: o ? o.contactId : undefined, opportunityId: b.dataset.contractFor }); }));
     root.querySelectorAll('[data-new-cohort]').forEach(b => b.addEventListener('click', () => editCohort()));
   },
 };
