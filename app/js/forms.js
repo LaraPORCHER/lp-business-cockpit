@@ -209,8 +209,8 @@ export async function moveStage(contactId, stage) { const o = C.mainOpp(S(), con
 async function offerContract(contactId, opportunityId = null) {
   const o = opportunityId && C.oppById(S(), opportunityId);
   if (o && o.contractId) return;
-  const go = await confirmDialog({ title: 'Félicitations pour cette signature', text: 'Créer maintenant le contrat ? Les informations de l\'affaire sont reprises automatiquement (aucune ressaisie). Le contrat alimente le chiffre d\'affaires signé, l\'échéancier et le prévisionnel de trésorerie.', confirmLabel: 'Créer le contrat' });
-  if (go) await editContract(null, { contactId, opportunityId });
+  // Signé = client : la fiche contrat s'ouvre directement. En cas d'annulation, le client reste visible dans Clients (« Signés sans contrat saisi »).
+  await editContract(null, { contactId, opportunityId, fromSignature: true });
 }
 
 export async function logExchange(contactId, preset = {}) {
@@ -278,7 +278,7 @@ export async function editContract(id = null, preset = {}) {
   const d = {
     offerId: k.offerId || (offer && offer.id) || '', amountHT: k.amountHT ?? (linkOpp && C.filled(linkOpp.amount) ? Number(linkOpp.amount) : null) ?? (offer && offer.priceHT) ?? null,
     activity: k.activity ?? (linkOpp && linkOpp.activity) ?? '', cohortId: k.cohortId || (linkOpp && linkOpp.cohortId) || '',
-    tvaRate: k.tvaRate ?? (offer ? offer.tvaRate : S().settings.tva.defaultRate), signDate: k.signDate || today(), startDate: k.startDate || today(),
+    tvaRate: k.tvaRate ?? (offer ? offer.tvaRate : S().settings.tva.defaultRate), signDate: k.signDate || (linkOpp && linkOpp.closedDate) || today(), startDate: k.startDate || today(),
     endDate: k.endDate || (offer && offer.durationMonths ? addDays(addMonths(k.startDate || today(), offer.durationMonths), -1) : ''),
     paymentMode: k.paymentMode || (offer && offer.paymentMode) || 'mensuel', installmentsCount: k.installmentsCount ?? (offer && (offer.installments || offer.durationMonths)) ?? 1,
     sessionsPlanned: k.sessionsPlanned ?? (offer && offer.sessions) ?? null, sessionsDone: k.sessionsDone ?? 0, nextSession: k.nextSession || '', status: k.status || 'en_cours', groupName: k.groupName || '', notes: k.notes || '', hoursPerMonth: k.hoursPerMonth ?? null,
@@ -289,12 +289,15 @@ export async function editContract(id = null, preset = {}) {
     ${fields([
       { name: 'offerId', label: 'Offre souscrite', type: 'select', required: true, options: offersOpts(true), value: d.offerId },
       { name: 'amountHT', label: 'Montant du contrat HT', type: 'money', required: true, value: d.amountHT },
-      { name: 'tvaRate', label: 'Taux de TVA', type: 'percent', value: d.tvaRate },
-      { name: 'signDate', label: 'Date de signature', type: 'date', required: true, value: d.signDate },
       { name: 'startDate', label: 'Date de démarrage', type: 'date', required: true, value: d.startDate },
       { name: 'endDate', label: 'Date de fin', type: 'date', value: d.endDate, hint: 'Calculée selon la durée de l\'offre, modifiable' },
       { name: 'paymentMode', label: 'Modalités de paiement', type: 'select', empty: false, options: PAYMENT_MODES.map(p => ({ value: p.id, label: p.label })), value: d.paymentMode },
       { name: 'installmentsCount', label: 'Nombre d\'échéances', type: 'number', value: d.installmentsCount, hint: locked ? 'Échéancier déjà facturé ou encaissé : modifiez-le via « Échéancier »' : 'Échéances mensuelles à partir du démarrage' },
+    ])}
+    <details class="more-fields"${existing ? ' open' : ''}><summary>Plus de détails (facultatif) : TVA, date de signature, séances, activité, notes</summary>
+    ${fields([
+      { name: 'tvaRate', label: 'Taux de TVA', type: 'percent', value: d.tvaRate },
+      { name: 'signDate', label: 'Date de signature', type: 'date', required: true, value: d.signDate },
       { name: 'status', label: 'Statut', type: 'select', empty: false, options: CONTRACT_STATUS.map(s => ({ value: s.id, label: s.label })), value: d.status },
       { name: 'sessionsPlanned', label: 'Séances prévues', type: 'number', value: d.sessionsPlanned },
       { name: 'sessionsDone', label: 'Séances réalisées', type: 'number', value: d.sessionsDone },
@@ -304,9 +307,9 @@ export async function editContract(id = null, preset = {}) {
       { name: 'newCohort', label: 'Nom de la nouvelle cohorte', value: '', placeholder: 'Ex. : Pépites printemps' },
       { name: 'hoursPerMonth', label: 'Heures par mois (si différent de l\'offre)', type: 'number', value: d.hoursPerMonth },
       { name: 'notes', label: 'Notes importantes', type: 'textarea', full: true, rows: 2, value: d.notes },
-    ])}`;
+    ])}</details>`;
   return modal({
-    title: existing ? 'Modifier le contrat' : 'Nouveau contrat', wide: true, body,
+    title: existing ? 'Modifier le contrat' : (preset.fromSignature ? 'Félicitations ! Les chiffres du contrat' : 'Nouveau contrat'), wide: true, body,
     onOpen: root => {
       const sel = root.querySelector('[name=offerId]');
       // Les champs « cohorte » ne s'affichent que pour l'activité Les Pépites
@@ -316,6 +319,7 @@ export async function editContract(id = null, preset = {}) {
         root.querySelector('[name=cohortId]').closest('.field').hidden = !show;
         root.querySelector('[name=newCohort]').closest('.field').hidden = !(show && root.querySelector('[name=cohortId]').value === '__new');
         if (!show) root.querySelector('[name=cohortId]').value = '';
+        else { const det = root.querySelector('.more-fields'); if (det) det.open = true; }
       };
       toggle();
       root.querySelector('[name=activity]').addEventListener('change', toggle);

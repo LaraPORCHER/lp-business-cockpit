@@ -128,14 +128,28 @@ await check('CRM : déplacement par le menu de la carte (alternative au glisser-
 
 await check('Signature : le contact devient client sans ressaisie (contrat prérempli, échéancier généré)', async () => {
   await page.selectOption('.kcol[data-stage=reflexion] .kcard select', 'signe');
-  await page.waitForSelector('.modal h2'); await modalBtn('Créer le contrat').click();
   await page.waitForSelector('.modal [name=offerId]');
+  assert((await page.textContent('.modal h2')).includes('Félicitations'), 'fiche contrat non ouverte directement');
   await page.selectOption('.modal [name=offerId]', { label: 'Accompagnement individuel 6 mois' }, { timeout: 5000 }); await page.waitForTimeout(100);
   assert((await page.inputValue('.modal [name=amountHT]')) === '4500', 'montant non prérempli');
   assert((await page.inputValue('.modal [name=installmentsCount]')) === '6', 'mensualités non préremplies');
   await modalBtn('Enregistrer').click(); await page.waitForTimeout(400);
   const k = await page.evaluate(async () => (await import('./js/store.js')).store.state.contracts);
   assert(k.length === 1 && k[0].installments.length === 6, JSON.stringify(k.map(x => x.installments.length)));
+});
+await check('Signé puis Annuler : le client reste visible dans Clients et son contrat se saisit sans double affaire', async () => {
+  await page.evaluate(async () => { const { store } = await import('./js/store.js'); const d = new Date().toISOString().slice(0, 10);
+    await store.update(s => { s.contacts.push({ id: 'cx1', firstName: 'Test', lastName: 'Annulation', company: '', createdAt: d, history: [] }); s.opportunities.push({ id: 'ox1', contactId: 'cx1', kind: 'nouvelle', offerId: '', source: '', stage: 'proposition', status: 'ouverte', stageDates: { proposition: d }, openedDate: d }); }); });
+  page.evaluate(async () => { (await import('./js/forms.js')).moveStage('cx1', 'signe'); });
+  await page.waitForSelector('.modal [name=offerId]'); await modalBtn('Annuler').click(); await page.waitForTimeout(200);
+  await go('#/clients'); await page.waitForSelector('[data-contract-for=ox1]', { timeout: 5000 });
+  await page.click('[data-contract-for=ox1]'); await page.waitForSelector('.modal [name=offerId]');
+  await page.selectOption('.modal [name=offerId]', { label: 'Accompagnement individuel 6 mois' }); await page.waitForTimeout(100);
+  await modalBtn('Enregistrer').click(); await page.waitForTimeout(400);
+  const r = await page.evaluate(async () => { const s = (await import('./js/store.js')).store.state; return { won: s.opportunities.filter(o => o.contactId === 'cx1' && o.stage === 'signe').length, k: s.contracts.filter(k => k.contactId === 'cx1').length, linked: (s.opportunities.find(o => o.id === 'ox1') || {}).contractId ? 1 : 0 }; });
+  assert(r.won === 1 && r.k === 1 && r.linked === 1, JSON.stringify(r));
+  assert(!(await page.$('[data-contract-for=ox1]')), 'encadré toujours affiché');
+  await page.evaluate(async () => { const { store } = await import('./js/store.js'); await store.update(s => { s.contracts = s.contracts.filter(k => k.contactId !== 'cx1'); s.opportunities = s.opportunities.filter(o => o.contactId !== 'cx1'); s.contacts = s.contacts.filter(c => c.id !== 'cx1'); }); });
 });
 
 await check('Échéancier : enregistrement d\'un encaissement', async () => {
