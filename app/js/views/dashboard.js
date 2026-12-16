@@ -3,7 +3,7 @@ import { kpi, progress, section, empty, badge } from '../ui.js';
 import { eur, pct, esc, frDate, monthLabel, addDays, weekStart, nb, diffDays, monthKey } from '../util.js';
 import { barChart, donut, COLORS } from '../charts.js';
 import { icon } from '../icons.js';
-import { stageLabel } from '../schema.js';
+import { stageLabel, ACTIVITIES } from '../schema.js';
 import { recoCards, bindReco, activeRecos } from './reco.js';
 
 export function counterWidget(state, ref) {
@@ -22,7 +22,7 @@ export function bindCounters(root, ctx) {
 
 export function followupList(state, list, ref, max = 8) {
   if (!list.length) return '';
-  return `<ul class="list">${list.slice(0, max).map(c => `<li><div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<span class="muted"> · ${esc(c.company)}</span>` : ''}<div class="small muted">${esc(c.nextAction || 'Prochaine action à définir')} · ${esc(stageLabel(c.stage))}</div></div><div class="list-right"><span class="date ${c.nextActionDate < ref ? 'late' : 'today'}">${frDate(c.nextActionDate)}</span><button class="btn btn-sm" data-log="${c.id}">${icon('check', 14)}Fait</button></div></li>`).join('')}</ul>${list.length > max ? `<a class="more-link" href="#/crm?filtre=retard">Voir les ${list.length} relances</a>` : ''}`;
+  return `<ul class="list">${list.slice(0, max).map(c => `<li><div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<span class="muted"> · ${esc(c.company)}</span>` : ''}<div class="small muted">${esc(c.nextAction || 'Prochaine action à définir')} · ${esc(stageLabel(C.contactStage(state, c)))}</div></div><div class="list-right"><span class="date ${c.nextActionDate < ref ? 'late' : 'today'}">${frDate(c.nextActionDate)}</span><button class="btn btn-sm" data-log="${c.id}">${icon('check', 14)}Fait</button></div></li>`).join('')}</ul>${list.length > max ? `<a class="more-link" href="#/crm?filtre=retard">Voir les ${list.length} relances</a>` : ''}`;
 }
 
 export default {
@@ -34,10 +34,12 @@ export default {
     const tre = C.treasury(s, ref);
     const fu = C.followups(s, ref);
     const rc = C.reverseCalc(C.calcInputs(s, ref));
+    const cov = C.coverage(s, ref);
+    const co12 = C.cohortConversion(s, { from: addDays(ref, -365), to: ref });
+    const p2s = co12.rates.proposalToSign;
     const m0 = ref.slice(0, 7) + '-01';
     const fm = C.funnel(s, m0, ref);
     const fw = C.funnel(s, weekStart(ref), ref);
-    const f12 = C.funnel(s, addDays(ref, -365), ref);
     const alerts = C.alerts(s, ref, ctx.backup);
     const recos = activeRecos(s, ref);
     const hasData = s.contacts.some(c => !c.deletedAt) || s.contracts.some(c => !c.deletedAt);
@@ -45,16 +47,16 @@ export default {
 
     const hero = `<section class="card hero">
       <div class="hero-main">
-        <div class="eyebrow">Objectif ${y}</div>
+        <div class="eyebrow">Objectif ${y}</div><a class="hero-brief" href="#/parametres?vue=brief" title="Exporter le Brief stratégique LP">${icon('file', 15)}Brief stratégique</a>
         <div class="hero-figure">${yp.objective ? eur(yp.objective) : '<a href="#/parametres?vue=objectifs">Définir mon objectif</a>'}<span>HT</span></div>
         ${yp.objective ? `<div class="hero-progress">${progress(yp.pct)}<span class="time-marker" style="left:${Math.min(100, yp.elapsedPct)}%" data-tip="Part de l'année écoulée : ${Math.round(yp.elapsedPct)} %"></span></div>
         <div class="hero-legend"><span><b>${pct(yp.pct)}</b> sécurisé</span><span>${Math.round(yp.elapsedPct)} % de l'année écoulée</span></div>` : ''}
       </div>
       <div class="hero-stats">
-        <div data-tip="Montant HT des échéances ${y} des contrats signés (y compris contrats 2026 qui se poursuivent)."><span>CA sécurisé ${y}</span><b>${eur(yp.secured)}</b></div>
+        <div data-tip="Montant HT des échéances ${y} des contrats signés, y compris ceux signés avant ${y} qui se poursuivent. Les contrats suspendus ou annulés sont exclus."><span>CA sécurisé ${y}</span><b>${eur(yp.secured)}</b></div>
         <div><span>Restant à sécuriser</span><b class="gold">${yp.remaining === null ? '–' : eur(yp.remaining)}</b></div>
-        <div data-tip="CA sécurisé + pipeline pondéré (montant x probabilité). Estimation."><span>Prévision fin d'année</span><b>${eur(yp.forecast)}</b></div>
-        <div data-tip="Selon le calculateur inversé (Pilotage commercial)."><span>Clients restant à signer</span><b>${rc.ok ? nb(rc.clients) : '–'}</b></div>
+        <div data-tip="CA sécurisé + part pondérée des opportunités dont l'échéancier probable tombe dans l'exercice (le reste est reporté sur l'exercice suivant). Estimation."><span>Prévision fin d'exercice</span><b>${eur(yp.forecast)}</b></div>
+        <div data-tip="Selon le calculateur inversé (Objectifs et activités), en tenant compte de la part de chaque nouveau contrat encaissable dans l'exercice."><span>Clients restant à signer</span><b>${rc.ok ? (rc.unreachable ? 'hors délai' : nb(rc.clients)) : '–'}</b></div>
       </div>
     </section>`;
 
@@ -67,8 +69,8 @@ export default {
       ${kpi({ label: 'Places disponibles', value: cap.free === null ? '–' : nb(cap.free), sub: cap.max === null ? 'capacité à paramétrer' : `sur ${cap.max} en individuel`, ic: 'star', tone: cap.free > 0 ? 'gold' : '', link: '#/clients' })}
       ${kpi({ label: 'Leads entrants', value: nb(fw.inbound), sub: `cette semaine${s.settings.objectives.weeklyLeads ? ` · objectif ${s.settings.objectives.weeklyLeads}` : ''} · ${fm.inbound} ce mois`, ic: 'zap', link: '#/pilotage' })}
       ${kpi({ label: 'RDV découverte', value: nb(fm.meetingsBooked), sub: `obtenus ce mois · ${fm.meetingsHeld} réalisés`, ic: 'calendar', link: '#/pilotage' })}
-      ${kpi({ label: 'Taux de conversion', value: pct(f12.rates.proposalToSign), sub: 'propositions signées, 12 mois', ic: 'trending', tip: 'Propositions transmises qui ont abouti à une signature sur les 12 derniers mois.' })}
-      ${kpi({ label: 'Pipeline commercial', value: eur(pl.total), sub: `pondéré : ${eur(pl.weighted)} · ${pl.openCount} opportunité${pl.openCount > 1 ? 's' : ''}`, ic: 'target', link: '#/crm' })}
+      ${kpi({ label: 'Taux de signature', value: p2s.value === null ? '–' : pct(p2s.value), sub: `${p2s.num} sur ${p2s.den} proposition${p2s.den > 1 ? 's' : ''} · ${C.RELIABILITY_LABEL[p2s.level].toLowerCase()}`, ic: 'trending', tip: 'Opportunités ouvertes sur les 12 derniers mois : part des propositions transmises qui ont abouti à une signature (renouvellements exclus). Moins de 5 propositions : données insuffisantes. De 5 à 14 : indicatif.', link: '#/pilotage?vue=acquisition' })}
+      ${kpi({ label: 'Pipeline commercial', value: eur(pl.total), sub: `pondéré : ${eur(pl.weighted)} · ${pl.openCount} opportunité${pl.openCount > 1 ? 's' : ''}${cov.ratio !== null ? ` · couverture ${String(cov.ratio).replace('.', ',')}` : ''}`, ic: 'target', link: '#/crm', tone: cov.ok === false ? 'warning' : '', tip: `Couverture = part pondérée du pipeline attendue dans l'exercice / CA restant à sécuriser. Seuil d'alerte : ${String(cov.threshold).replace('.', ',')}.` })}
     </div>`;
 
     const alertBox = alerts.length ? `<section class="alerts">${alerts.map(a => `<a class="alert alert-${a.level}" href="${a.link}">${icon('alert', 16)}<span>${esc(a.text)}</span>${icon('arrow-right', 14)}</a>`).join('')}</section>` : '';
@@ -81,11 +83,18 @@ export default {
     for (const k of C.endingWithin(s, 30, ref)) items.push({ d: k.endDate, t: `Fin d'accompagnement : ${C.contactName(C.contactById(s, k.contactId))}`, ic: 'flag' });
     for (const i of C.upcomingInstallments(s, 30, ref)) items.push({ d: i.dueDate, t: `Paiement attendu : ${C.contactName(C.contactById(s, i.contract.contactId))} · ${eur(C.installmentTTC(i))} TTC`, ic: 'euro' });
     for (const i of C.latePayments(s, ref)) items.push({ d: i.dueDate, t: `Paiement en retard : ${C.contactName(C.contactById(s, i.contract.contactId))} · ${eur(C.installmentTTC(i))} TTC`, ic: 'alert', late: true });
-    for (const c of C.live(s.contacts)) if (c.stage === 'rdv_planifie' && c.nextActionDate && c.nextActionDate >= ref && c.nextActionDate <= addDays(ref, 14)) items.push({ d: c.nextActionDate, t: `RDV découverte : ${C.contactName(c)}`, ic: 'calendar' });
+    const rdvSet = new Set(C.openOpps(s).filter(o => o.stage === 'rdv_planifie').map(o => o.contactId));
+    for (const c of C.live(s.contacts)) if (rdvSet.has(c.id) && c.nextActionDate && c.nextActionDate >= ref && c.nextActionDate <= addDays(ref, 14)) items.push({ d: c.nextActionDate, t: `RDV découverte : ${C.contactName(c)}`, ic: 'calendar' });
+    for (const x of C.live(s.cohorts || [])) if (x.startDate && x.startDate >= ref && x.startDate <= addDays(ref, 30)) items.push({ d: x.startDate, t: `Démarrage de la cohorte ${x.name}`, ic: 'users' });
     for (const k of C.liveContracts(s)) if (k.nextSession && k.nextSession >= ref && k.nextSession <= addDays(ref, 7)) items.push({ d: k.nextSession, t: `Séance : ${C.contactName(C.contactById(s, k.contactId))}`, ic: 'users' });
     for (const m of C.live(s.movements)) if (m.status === 'prevu' && m.date >= ref && m.date <= addDays(ref, 30)) items.push({ d: m.date, t: `${m.label || 'Mouvement prévu'} · ${eur(m.amount)}`, ic: 'wallet' });
     items.sort((a, b) => a.d.localeCompare(b.d));
     const deadlines = section(`${icon('calendar', 18)} Prochaines échéances`, items.length ? `<ul class="list">${items.slice(0, 9).map(x => `<li><div class="li-ic">${icon(x.ic, 16)}</div><div>${esc(x.t)}</div><div class="list-right"><span class="date ${x.late ? 'late' : ''}">${frDate(x.d)}</span></div></li>`).join('')}</ul>` : '<p class="muted">Rien dans les 30 prochains jours.</p>');
+
+    // Les 4 activités en un coup d'oeil
+    const actRows = ACTIVITIES.map(a => { const ys = C.yearSummary(s, { activity: a.id, ref }); return { a, ys }; });
+    const anyAct = actRows.some(x => x.ys.objective || x.ys.securedHT || x.ys.pipelineGross);
+    const acts = section(`${icon('layers', 18)} Mes activités ${y}`, anyAct ? `<div class="act-grid">${actRows.map(({ a, ys }) => `<a class="act-card" href="#/pilotage?activite=${a.id}"><div class="act-name">${esc(a.label)}</div><div class="act-fig">${eur(ys.securedHT)}<span>${ys.objective ? ` / ${eur(ys.objective)}` : ''}</span></div>${ys.objective ? progress(ys.pct) : '<div class="small muted">Objectif à définir</div>'}<div class="small muted">Prévision ${eur(ys.forecast)} · pipeline ${eur(ys.pipelineGross)}</div></a>`).join('')}</div>` : `<p class="muted">Répartissez votre objectif entre vos activités dans <a href="#/parametres?vue=objectifs">Paramètres > Objectifs</a> pour suivre chaque moteur économique.</p>`, '<a class="small" href="#/pilotage">Objectifs et activités</a>');
 
     const series = C.monthlySeries(s, y);
     const curIdx = Number(ref.slice(5, 7)) - 1;
@@ -97,10 +106,11 @@ export default {
     const ev = C.clientsEvolution(s, ref);
     const ch4 = section('Évolution du nombre de clients', barChart({ money: false, labels: ev.map(x => monthLabel(x.key, true)), highlight: 6, series: [{ label: 'Clients actifs', color: COLORS.blue, values: ev.map(x => x.total) }, { label: 'dont individuels', color: COLORS.goldLight, values: ev.map(x => x.individual) }] }), '<span class="muted small">6 mois passés et 6 mois à venir</span>');
 
-    return `${!hasData ? `<div class="card intro">${icon('info', 20)}<div><strong>Votre cockpit est prêt.</strong> Commencez par vos <a href="#/parametres?vue=objectifs">objectifs et offres</a>, puis saisissez ou <a href="#/parametres?vue=import">importez vos clients et contrats 2026</a>.</div></div>` : ''}
+    return `${!hasData ? `<div class="card intro">${icon('info', 20)}<div><strong>Votre cockpit est prêt.</strong> Commencez par vos <a href="#/parametres?vue=objectifs">objectifs et offres</a>, puis saisissez ou <a href="#/parametres?vue=import">importez vos clients et contrats en cours</a>.</div></div>` : ''}
       ${alertBox}
       <div class="grid-hero">${hero}${section(`${icon('lightbulb', 18)} Mes 3 priorités commerciales de la semaine`, recoCards(s, recos.slice(0, 3), ref, true), '<a class="small" href="#/plan">Plan d\'action</a>')}</div>
       ${kpis}
+      ${acts}
       <div class="grid-2">${day}${deadlines}</div>
       <div class="grid-2-1">${ch1}${ch2}</div>
       <div class="grid-2-1">${ch4}${ch3}</div>`;

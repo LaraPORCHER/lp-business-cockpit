@@ -19,8 +19,10 @@ Application web progressive (PWA) de pilotage commercial et financier, conçue p
 
 ## Modules principaux (`app/js/`)
 
-- `schema.js` : structure des données, valeurs par défaut, **versions du format et migrations**, contrôle d'intégrité.
-- `calc.js` : tous les indicateurs (CA signé, sécurisé, facturé, encaissé, trésorerie, TVA, résultat estimé, pipeline, entonnoir, calculateur inversé, capacité, projection 12 mois, recommandations, alertes).
+- `schema.js` : structure des données (contacts, **opportunités**, contrats, **cohortes**, charges, mouvements, actions), valeurs par défaut, **versions du format et migrations** (format 2 depuis la version 2.0), contrôle d'intégrité.
+- `calc.js` : tous les indicateurs (CA signé, sécurisé, facturé, encaissé, trésorerie, TVA, résultat estimé, pipeline par opportunité, conversions par cohorte avec niveau de fiabilité, calculateur inversé par activité avec part encaissable dans l'exercice, capacité, projection 12 mois, recommandations, alertes).
+- `report.js`, `migrationui.js` : rapport de contrôle avant / après migration.
+- `brief.js` : Brief stratégique LP (Markdown et JSON, anonymisation au choix).
 - `store.js` : stockage IndexedDB (base réelle et base de démonstration séparées).
 - `backup.js`, `backupfile.js` : sauvegarde automatique (File System Access API), versions datées, empreinte SHA-256, chiffrement AES-GCM facultatif.
 - `csv.js` : import et export CSV compatibles Excel (point-virgule, UTF-8 avec BOM).
@@ -39,10 +41,15 @@ PW_DIR=<chemin>/playwright-core node tests/e2e/run.mjs
 
 1. Incrémenter `SCHEMA_VERSION` dans `schema.js`.
 2. Ajouter `MIGRATIONS[n]` (transformation de la version n vers n+1). Ne jamais modifier une migration publiée.
-3. Compléter `hydrate()` pour les nouveaux champs. Une sauvegarde de sécurité est créée automatiquement avant chaque migration.
+3. Compléter `hydrate()` pour les nouveaux champs. Avant toute migration, l'application crée une copie de sécurité complète, la relit pour la vérifier, conserve aussi l'ancien état dans IndexedDB (`state-avant-format-N`), puis affiche un rapport de contrôle avant / après (`report.js`). Sans copie de sécurité réussie, rien n'est modifié.
+4. Ajouter un jeu de données fictif de l'ancien format dans `tests/fixtures/` et les tests de migration correspondants.
 
 ## Licences tierces
 
-Police Inter (SIL Open Font License, `app/fonts/LICENSE-Inter.txt`), pictogrammes Lucide (ISC, `app/icons/LICENSE-Lucide.txt`).
+Polices Fraunces et Manrope (SIL Open Font License, `app/fonts/LICENSE-Fraunces.txt` et `app/fonts/LICENSE-Manrope.txt`), pictogrammes Lucide (ISC, `app/icons/LICENSE-Lucide.txt`).
+
+## Historique des versions
+
+Voir [NOTES-DE-VERSION.md](NOTES-DE-VERSION.md).
 
 © LP Accompagnements. Tous droits réservés.

@@ -1,19 +1,22 @@
 // Service worker : met l'application en cache pour un fonctionnement 100 % hors connexion.
 // La liste des fichiers et la version sont générées par tools/build-sw.mjs (ne pas modifier à la main).
-const CACHE = 'lp-cockpit-ede372cefa09';
+const CACHE = 'lp-cockpit-5f0058ae007a';
 const ASSETS = [
  "./",
  "./css/app.css",
- "./fonts/inter-latin-400-normal.woff2",
- "./fonts/inter-latin-500-normal.woff2",
- "./fonts/inter-latin-600-normal.woff2",
- "./fonts/inter-latin-700-normal.woff2",
+ "./fonts/fraunces-latin-600-normal.woff2",
+ "./fonts/fraunces-latin-700-normal.woff2",
+ "./fonts/manrope-latin-400-normal.woff2",
+ "./fonts/manrope-latin-500-normal.woff2",
+ "./fonts/manrope-latin-600-normal.woff2",
+ "./fonts/manrope-latin-700-normal.woff2",
  "./icons/icon-192.png",
  "./icons/icon-512.png",
  "./icons/icon-maskable-512.png",
  "./index.html",
  "./js/backup.js",
  "./js/backupfile.js",
+ "./js/brief.js",
  "./js/calc.js",
  "./js/charts.js",
  "./js/csv.js",
@@ -21,7 +24,9 @@ const ASSETS = [
  "./js/forms.js",
  "./js/icons.js",
  "./js/main.js",
+ "./js/migrationui.js",
  "./js/pictos.js",
+ "./js/report.js",
  "./js/schema.js",
  "./js/store.js",
  "./js/ui.js",

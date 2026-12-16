@@ -1,5 +1,6 @@
 // Stockage local (IndexedDB) et gestion de l'état de l'application.
 import { emptyState, hydrate, needsMigration, migrate, SCHEMA_VERSION, APP_VERSION } from './schema.js';
+import { migrationReport } from './report.js';
 import { clone } from './util.js';
 
 const DB_REAL = 'lp-business-cockpit';
@@ -40,13 +41,22 @@ export const store = {
     this.state = hydrate(st);
     return this.state;
   },
-  // Applique la migration après qu'une sauvegarde de sécurité a été faite par l'appelant
+  // Applique la migration après qu'une sauvegarde de sécurité a été faite par l'appelant.
+  // L'ancien état est aussi conservé tel quel dans le stockage local (clé « state-avant-format-N »).
   async applyMigration() {
-    if (!this.pendingMigration) return;
-    this.state = hydrate(migrate(clone(this.pendingMigration.original)));
+    if (!this.pendingMigration) return null;
+    const pm = this.pendingMigration;
+    await tx(this.db, 'data', 'readwrite', s => s.put(pm.original, `state-avant-format-${pm.from}`));
+    const migrated = hydrate(migrate(clone(pm.original)));
+    let report;
+    try { report = migrationReport(pm.original, migrated); } catch (e) { report = { ok: false, error: String((e && e.message) || e), at: new Date().toISOString(), from: pm.from, to: pm.to }; }
+    migrated.meta.lastMigrationReport = report;
+    this.state = migrated;
     this.pendingMigration = null;
     await this.persist();
+    return report;
   },
+  async readPreMigrationCopy(from) { return tx(this.db, 'data', 'readonly', s => s.get(`state-avant-format-${from}`)); },
   async persist() {
     this.state.meta.updatedAt = new Date().toISOString();
     this.state.meta.appVersion = APP_VERSION;

@@ -1,6 +1,7 @@
 // Format des fichiers de sauvegarde : empreinte d'intégrité SHA-256 et chiffrement facultatif AES-GCM 256 bits.
 // Utilise uniquement l'API Web Crypto intégrée au navigateur (aucun service externe).
 import { BACKUP_FORMAT, APP_VERSION, validateState, needsMigration, migrate, hydrate, stateSummary } from './schema.js';
+import { migrationReport } from './report.js';
 
 const enc = new TextEncoder(); const dec = new TextDecoder();
 const b64 = buf => { let s = ''; const b = new Uint8Array(buf); for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
@@ -55,8 +56,11 @@ export async function openBackup(text, { password = null, key = null } = {}) {
   if (actual !== checksum) throw new Error('Contrôle d\'intégrité échoué : le contenu ne correspond pas à son empreinte. Le fichier a été modifié ou endommagé. Utilisez une version précédente.');
   const errors = validateState(state);
   if (errors.length) throw new Error('Sauvegarde incohérente : ' + errors.join(' '));
-  let migrated = false;
-  if (needsMigration(state)) { state = migrate(state); migrated = true; }
-  state = hydrate(state);
-  return { state, header: obj, migrated, summary: stateSummary(state) };
+  let migrated = false, report = null;
+  if (needsMigration(state)) {
+    const original = JSON.parse(JSON.stringify(state));
+    state = hydrate(migrate(state)); migrated = true;
+    try { report = migrationReport(original, state); } catch (e) { report = { ok: false, error: String(e && e.message || e) }; }
+  } else state = hydrate(state);
+  return { state, header: obj, migrated, report, summary: stateSummary(state) };
 }
