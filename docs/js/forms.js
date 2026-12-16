@@ -272,7 +272,7 @@ export async function editContract(id = null, preset = {}) {
   const existing = id ? S().contracts.find(k => k.id === id) : null;
   const k = existing || { ...preset };
   const contact = contactById(S(), k.contactId);
-  const linkOpp = (preset.opportunityId && C.oppById(S(), preset.opportunityId)) || (existing && existing.opportunityId && C.oppById(S(), existing.opportunityId)) || (!existing && contact && openOppsOf(S(), contact.id)[0]) || null;
+  const linkOpp = (preset.opportunityId && C.oppById(S(), preset.opportunityId)) || (existing && existing.opportunityId && C.oppById(S(), existing.opportunityId)) || (!existing && contact && (openOppsOf(S(), contact.id)[0] || S().opportunities.find(o => !o.deletedAt && o.contactId === contact.id && o.stage === 'signe' && !o.contractId))) || null;
   const offer = offerById(S(), k.offerId || (linkOpp && linkOpp.offerId));
   const cohorts = C.live(S().cohorts || []);
   const d = {
