@@ -125,4 +125,23 @@ export function empty(text, cta = '') { return `<div class="empty">${icon('info'
 export function badge(text, tone = '') { return `<span class="badge ${tone ? 'badge-' + tone : ''}">${esc(text)}</span>`; }
 export function dateCell(d, ref) { if (!d) return '<span class="muted">–</span>'; const cls = ref && d < ref ? 'late' : (ref && d === ref ? 'today' : ''); return `<span class="date ${cls}">${frDate(d)}</span>`; }
 export function section(title, body, extra = '') { return `<section class="card"><header class="card-head"><h3>${title}</h3>${extra}</header>${body}</section>`; }
+// En-tête de colonne triable. sort = { key, dir } ; un clic trie, un second inverse l'ordre.
+export function sortTh(label, key, sort, cls = '') {
+  const on = sort.key === key;
+  return `<th class="${cls}" aria-sort="${on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort ${on ? 'on' : ''}" data-sort="${key}" title="Trier par ${esc(label.toLowerCase())}">${esc(label)}<span aria-hidden="true">${on ? (sort.dir > 0 ? '▲' : '▼') : '↕'}</span></button></th>`;
+}
+export function nextSort(sort, key, firstDir = 1) { return sort.key === key ? { key, dir: -sort.dir } : { key, dir: firstDir }; }
+// Trie sur une valeur (texte, nombre ou date ISO). Les lignes sans valeur restent toujours en bas.
+export function sortRows(list, value, dir = 1, tie = null) {
+  const none = v => v === null || v === undefined || v === '';
+  return list.map(x => ({ x, v: value(x) })).sort((a, b) => {
+    if (none(a.v) || none(b.v)) { if (none(a.v) !== none(b.v)) return none(a.v) ? 1 : -1; }
+    else { const c = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : String(a.v).localeCompare(String(b.v), 'fr', { sensitivity: 'base' }); if (c) return c * dir; }
+    return tie ? String(tie(a.x)).localeCompare(String(tie(b.x)), 'fr', { sensitivity: 'base' }) : 0;
+  }).map(r => r.x);
+}
+// Sélecteur d'année : liens qui gardent les autres réglages de l'écran. all = libellé de la vue sans filtre (facultatif)
+export function yearSeg(years, active, href, all = null) {
+  return `<div class="seg year-seg" role="group" aria-label="Année consultée">${all ? `<a href="${href(null)}" class="${active === null ? 'active' : ''}">${esc(all)}</a>` : ''}${years.map(y => `<a href="${href(y)}" data-year="${y}" class="${y === active ? 'active' : ''}">${y}</a>`).join('')}</div>`;
+}
 export function tabs(items, active, base) { return `<nav class="tabs" role="tablist">${items.map(t => `<a role="tab" href="${base}${t.id}" class="${t.id === active ? 'active' : ''}" aria-selected="${t.id === active}">${esc(t.label)}${t.count ? ` <span class="tab-count">${t.count}</span>` : ''}</a>`).join('')}</nav>`; }

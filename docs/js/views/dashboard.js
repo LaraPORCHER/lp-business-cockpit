@@ -1,5 +1,5 @@
 import * as C from '../calc.js';
-import { kpi, progress, section, empty, badge } from '../ui.js';
+import { kpi, progress, section, empty, badge, yearSeg } from '../ui.js';
 import { eur, pct, esc, frDate, monthLabel, addDays, weekStart, nb, diffDays, monthKey } from '../util.js';
 import { barChart, donut, COLORS } from '../charts.js';
 import { icon } from '../icons.js';
@@ -25,9 +25,46 @@ export function followupList(state, list, ref, max = 8) {
   return `<ul class="list">${list.slice(0, max).map(c => `<li><div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<span class="muted"> · ${esc(c.company)}</span>` : ''}<div class="small muted">${esc(c.nextAction || 'Prochaine action à définir')} · ${esc(stageLabel(C.contactStage(state, c)))}</div></div><div class="list-right"><span class="date ${c.nextActionDate < ref ? 'late' : 'today'}">${frDate(c.nextActionDate)}</span><button class="btn btn-sm" data-log="${c.id}">${icon('check', 14)}Fait</button></div></li>`).join('')}</ul>${list.length > max ? `<a class="more-link" href="#/crm?filtre=retard">Voir les ${list.length} relances</a>` : ''}`;
 }
 
+const yearBar = (s, ref, active, text) => `<div class="toolbar year-bar">${yearSeg(C.yearsWithData(s, ref), active, y => (y === Number(s.settings.year) ? '#/' : `#/?annee=${y}`))}<span class="small muted">${text}</span></div>`;
+
+// Bilan d'une autre année que l'exercice piloté : uniquement des chiffres de cette année, aucun réglage modifié
+function yearReview(s, ref, y) {
+  const from = `${y}-01-01`, to = `${y}-12-31`; const pilot = Number(s.settings.year);
+  const yp = C.yearProgress(s, ref, y); const f = C.funnel(s, from, to);
+  const p2s = C.cohortConversion(s, { from, to }).rates.proposalToSign;
+  const ofYear = C.contractsOfYear(s, y); const ks = C.liveContracts(s).filter(k => ofYear.has(k.id) && (k.status !== 'annule' || ofYear.get(k.id) > 0));
+  const due = C.allInstallments(s).filter(i => !i.excluded && i.dueDate >= from && i.dueDate <= to && C.remainingTTC(i) > 0);
+  const hero = `<section class="card hero">
+    <div class="hero-main"><div class="eyebrow">Bilan ${y}</div>
+      <div class="hero-figure">${eur(yp.secured)}<span>HT sécurisés</span></div>
+      ${yp.objective ? `<div class="hero-progress">${progress(yp.pct)}</div><div class="hero-legend"><span><b>${pct(yp.pct)}</b> de l'objectif ${y}</span><span>${eur(yp.objective)}</span></div>` : `<div class="hero-legend"><span>Aucun objectif enregistré pour ${y}</span></div>`}
+    </div>
+    <div class="hero-stats">
+      <div><span>CA signé ${y}</span><b>${eur(yp.signedHT)}</b></div>
+      <div><span>CA encaissé ${y}</span><b>${eur(yp.collectedHT)}</b></div>
+      <div data-tip="Montant TTC restant dû sur les échéances datées de ${y}."><span>Reste à encaisser (TTC)</span><b class="gold">${eur(due.reduce((a, i) => a + C.remainingTTC(i), 0))}</b></div>
+      <div><span>Clients ${y}</span><b>${nb(new Set(ks.map(k => k.contactId)).size)}</b></div>
+    </div></section>`;
+  const kpis = `<div class="kpi-grid kpi-grid-4">
+    ${kpi({ label: `Contrats signés ${y}`, value: nb(f.basketCount), sub: `voir les clients ${y}`, ic: 'briefcase', link: `#/clients?annee=${y}` })}
+    ${kpi({ label: 'Panier moyen', value: f.basket ? eur(f.basket) : '–', sub: 'par contrat signé dans l\'année, HT', ic: 'euro' })}
+    ${kpi({ label: 'RDV découverte', value: nb(f.meetingsHeld), sub: `réalisés et saisis en ${y}`, ic: 'calendar' })}
+    ${kpi({ label: 'Taux de signature', value: p2s.value === null ? '–' : pct(p2s.value), sub: `${p2s.num} sur ${p2s.den} proposition${p2s.den > 1 ? 's' : ''} · ${C.RELIABILITY_LABEL[p2s.level].toLowerCase()}`, ic: 'trending', tip: `Affaires ouvertes en ${y} : part des propositions qui ont abouti à une signature (renouvellements exclus).` })}
+  </div>`;
+  const acts = section(`${icon('layers', 18)} Mes activités ${y}`, `<div class="act-grid">${ACTIVITIES.map(a => { const ys = C.yearSummary(s, { year: y, activity: a.id, ref }); return `<div class="act-card"><div class="act-name">${esc(a.label)}</div><div class="act-fig">${eur(ys.securedHT)}<span>${ys.objective ? ` / ${eur(ys.objective)}` : ''}</span></div>${ys.objective ? progress(ys.pct) : ''}<div class="small muted">Encaissé ${eur(ys.collectedHT)}</div></div>`; }).join('')}</div>`);
+  const series = C.monthlySeries(s, y); const ev = C.clientsEvolution(s, `${y}-12-01`, 11, 0);
+  const hasObj = series.some(x => x.objective !== null);
+  const src = C.sourceStats(s, from, to).filter(x => x.signedHT);
+  return `${yearBar(s, ref, y, `Vous consultez ${y}. Vos réglages ne changent pas : votre pilotage reste sur ${pilot}.`)}${hero}${kpis}${acts}
+    <div class="grid-2-1">${section('Chiffre d\'affaires mensuel', barChart({ labels: series.map(x => monthLabel(x.key, true).split(' ')[0]), series: [{ label: 'CA sécurisé (échéances HT)', color: COLORS.blue, values: series.map(x => x.secured) }, { label: 'Encaissé HT', color: COLORS.goldLight, values: series.map(x => x.collectedHT) }, ...(hasObj ? [{ label: 'Objectif', color: COLORS.gold, type: 'line', dash: true, values: series.map(x => x.objective) }] : [])] }), `<span class="muted small">${y}</span>`)}${section('Répartition par offre', donut({ items: C.revenueByOffer(s, y), centerLabel: `HT ${y}` }))}</div>
+    <div class="grid-2-1">${section('Nombre de clients actifs par mois', barChart({ money: false, labels: ev.map(x => monthLabel(x.key, true)), series: [{ label: 'Clients actifs', color: COLORS.blue, values: ev.map(x => x.total) }, { label: 'dont individuels', color: COLORS.goldLight, values: ev.map(x => x.individual) }] }))}${section(`CA signé ${y} par source`, donut({ items: src.map(x => ({ label: x.source, value: x.signedHT })), centerLabel: `HT ${y}` }))}</div>`;
+}
+
 export default {
   render(ctx) {
     const { state: s, ref } = ctx;
+    const seen = C.pickYear(s, ctx.params.annee, ref);
+    if (seen && seen !== Number(s.settings.year)) return yearReview(s, ref, seen);
     const yp = C.yearProgress(s, ref);
     const cap = C.capacity(s, ref);
     const pl = C.pipeline(s);
@@ -106,7 +143,7 @@ export default {
     const ev = C.clientsEvolution(s, ref);
     const ch4 = section('Évolution du nombre de clients', barChart({ money: false, labels: ev.map(x => monthLabel(x.key, true)), highlight: 6, series: [{ label: 'Clients actifs', color: COLORS.blue, values: ev.map(x => x.total) }, { label: 'dont individuels', color: COLORS.goldLight, values: ev.map(x => x.individual) }] }), '<span class="muted small">6 mois passés et 6 mois à venir</span>');
 
-    return `${!hasData ? `<div class="card intro">${icon('info', 20)}<div><strong>Votre cockpit est prêt.</strong> Commencez par vos <a href="#/parametres?vue=objectifs">objectifs et offres</a>, puis saisissez ou <a href="#/parametres?vue=import">importez vos clients et contrats en cours</a>.</div></div>` : ''}
+    return `${C.yearsWithData(s, ref).length > 1 ? yearBar(s, ref, y, `Exercice piloté : ${y}. Cliquez sur une autre année pour voir son bilan.`) : ''}${!hasData ? `<div class="card intro">${icon('info', 20)}<div><strong>Votre cockpit est prêt.</strong> Commencez par vos <a href="#/parametres?vue=objectifs">objectifs et offres</a>, puis saisissez ou <a href="#/parametres?vue=import">importez vos clients et contrats en cours</a>.</div></div>` : ''}
       ${alertBox}
       <div class="grid-hero">${hero}${section(`${icon('lightbulb', 18)} Mes 3 priorités commerciales de la semaine`, recoCards(s, recos.slice(0, 3), ref, true), '<a class="small" href="#/plan">Plan d\'action</a>')}</div>
       ${kpis}

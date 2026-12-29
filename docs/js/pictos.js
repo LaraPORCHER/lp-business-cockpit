@@ -59,6 +59,11 @@ export function stagePill(stageId, label) {
   const st = STAGE_STYLE[stageId] || { ic: 'flag', tone: 'slate' };
   return `<span class="pill pill-${st.tone}">${icon(st.ic, 13)}${esc(label)}</span>`;
 }
+// Étape modifiable directement dans une liste : même apparence que la pastille, avec un menu
+export function stageSelect(stageId, stages, attrs = '') {
+  const st = STAGE_STYLE[stageId] || { ic: 'flag', tone: 'slate' };
+  return `<span class="pill pill-${st.tone} pill-select">${icon(st.ic, 13)}<select ${attrs}>${stages.map(x => `<option value="${x.id}" ${x.id === stageId ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></span>`;
+}
 export function actionChip(cat, size = 16) {
   const a = ACTION_STYLE[cat] || { ic: 'flag', tone: 'slate' };
   return chip(a.ic, a.tone, size);

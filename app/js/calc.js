@@ -2,8 +2,8 @@
 // Module pur (sans DOM), couvert par les tests automatisés.
 // Version 2.0 : opportunités séparées des contacts, prévisionnel daté (échéancier probable de chaque opportunité),
 // conversions par cohorte, calculateur par activité, paiements partiels, contrats suspendus, règle de couverture unique.
-import { round2, sum, ttc, tvaOfTtc, today, addDays, addMonths, diffDays, monthKey, monthStart, monthEnd, addMonthKey, inRange, weekStart, parseIso } from './util.js';
-import { OPEN_STAGES, FUNNEL, STAGE_IDS, stageLabel, MOVEMENT_KINDS, ACTIVITY_IDS, SAMPLE_LEVELS, installmentPayments, syncInstallment } from './schema.js';
+import { normalize, round2, sum, ttc, tvaOfTtc, today, addDays, addMonths, diffDays, monthKey, monthStart, monthEnd, addMonthKey, inRange, weekStart, parseIso } from './util.js';
+import { OPEN_STAGES, FUNNEL, EARLY_STEPS, columnOf, STAGE_IDS, stageLabel, MOVEMENT_KINDS, ACTIVITY_IDS, SAMPLE_LEVELS, installmentPayments, syncInstallment } from './schema.js';
 
 export const live = arr => (arr || []).filter(x => !x.deletedAt);
 export const offerById = (state, id) => state.settings.offers.find(o => o.id === id) || null;
@@ -43,8 +43,25 @@ export function setStage(opp, stage, date = today()) {
   else { opp.status = 'ouverte'; opp.closedDate = null; }
   return opp;
 }
+// Cases « premiers pas » d'une affaire. Une case au-delà de l'étape actuelle (affaire revenue en arrière) n'est pas affichée cochée.
+export function stepsOf(o) {
+  const early = o && columnOf(o.stage) === 'identifie'; const at = o ? STAGE_IDS.indexOf(o.stage) : -1; const out = {};
+  for (const { id } of EARLY_STEPS) out[id] = !!o && (o.stage === id || (!!(o.stageDates || {})[id] && (!early || STAGE_IDS.indexOf(id) <= at)));
+  return out;
+}
+export function furthestStep(steps) { return EARLY_STEPS.map(x => x.id).filter(id => steps[id]).pop() || 'identifie'; }
+export function applySteps(o, steps, date = today()) {
+  const early = columnOf(o.stage) === 'identifie'; o.stageDates = o.stageDates || {};
+  for (const { id } of EARLY_STEPS) {
+    if (steps[id]) { if (!o.stageDates[id]) o.stageDates[id] = date; }
+    else if (early || id !== 'rdv_planifie') delete o.stageDates[id]; // après un RDV réalisé, le RDV a forcément été planifié
+  }
+  if (early) { const st = furthestStep(steps); if (st !== o.stage) setStage(o, st, date); }
+  return o;
+}
 export function oppOffer(state, o) { return o && o.offerId ? offerById(state, o.offerId) : null; }
 export function oppAmount(state, o) {
+  if (o.sameSaleAs) return 0;
   if (filled(o.amount)) return Number(o.amount) || 0;
   const of = oppOffer(state, o);
   return of && of.priceHT ? Number(of.priceHT) : 0;
@@ -64,9 +81,20 @@ export function oppSource(state, o) { return o.source || (contactById(state, o.c
 // Contacts ayant au moins une affaire ou un contrat (calculé une fois par appel de haut niveau)
 export function engagedSet(state) { return new Set([...liveOpps(state).map(o => o.contactId), ...liveContracts(state).map(k => k.contactId)]); }
 export function isProspect(state, c, engaged = null) { return !(engaged || engagedSet(state)).has(c.id); }
+// Affaire rattachée au contrat d'une autre fiche (même entreprise) : une seule vente, donc comptée une seule fois
+export const countable = o => !o.sameSaleAs;
+// Contrats déjà saisis qui pourraient correspondre à une affaire signée : même contact d'abord, puis même entreprise ou même domaine d'email
+const MAIL_PERSO = /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|orange|wanadoo|free|sfr|neuf|laposte|bbox|numericable|gmx|aol|proton|protonmail|pm)\./;
+export function matchingContracts(state, contactId) {
+  const me = contactById(state, contactId); if (!me) return [];
+  const co = c => normalize(c && c.company); const dom = c => { const d = String((c && c.email) || '').toLowerCase().split('@')[1] || ''; return MAIL_PERSO.test(d) ? '' : d; };
+  const near = k => { const c = contactById(state, k.contactId); return (co(me).length > 2 && co(c) === co(me)) || (dom(me) && dom(c) === dom(me)); };
+  const ks = liveContracts(state).filter(k => k.status !== 'annule').sort((a, b) => String(b.signDate || '').localeCompare(String(a.signDate || '')));
+  return [...ks.filter(k => k.contactId === contactId), ...ks.filter(k => k.contactId !== contactId && near(k))];
+}
 export function isClient(state, c) { return liveContracts(state).some(k => k.contactId === c.id && k.status !== 'annule'); }
-// Étape affichée pour un contact : celle de son affaire en cours, sinon de sa dernière affaire, sinon « Contact identifié »
-export function contactStage(state, c) { const o = mainOpp(state, c.id); return o ? o.stage : 'identifie'; }
+// Étape affichée pour un contact : celle de son affaire en cours, sinon de sa dernière affaire, sinon « Signé » s'il a un contrat, sinon « Contact identifié »
+export function contactStage(state, c) { const o = mainOpp(state, c.id); return o ? o.stage : (isClient(state, c) ? 'signe' : 'identifie'); }
 
 export function lastExchange(c) {
   const dates = (c.history || []).map(h => h.date).filter(Boolean);
@@ -289,7 +317,7 @@ export function cycleDays(state, activity = null, ref = today()) {
 }
 export function observedCycle(state, activity = null, ref = today()) {
   const from = addDays(ref, -365);
-  const won = liveOpps(state).filter(o => o.status === 'gagnee' && o.kind !== 'renouvellement' && inRange(o.closedDate, from, ref) && o.openedDate && (!activity || oppActivity(state, o) === activity));
+  const won = liveOpps(state).filter(countable).filter(o => o.status === 'gagnee' && o.kind !== 'renouvellement' && inRange(o.closedDate, from, ref) && o.openedDate && (!activity || oppActivity(state, o) === activity));
   const d = won.map(o => diffDays(o.openedDate, o.closedDate)).filter(x => x !== null && x >= 0);
   return { n: d.length, days: d.length ? Math.round(sum(d) / d.length) : null };
 }
@@ -350,8 +378,8 @@ export function yearSummary(state, { year = state.settings.year, activity = null
     deferredHT, pipelineDeferredWeighted: later.weighted,
   };
 }
-export function yearProgress(state, ref = today()) {
-  const y = Number(state.settings.year);
+export function yearProgress(state, ref = today(), year = null) {
+  const y = Number(year || state.settings.year);
   const ys = yearSummary(state, { year: y, ref });
   const start = parseIso(`${y}-01-01`), end = parseIso(`${y}-12-31`), r = parseIso(ref);
   const elapsed = r < start ? 0 : r > end ? 1 : (diffDays(`${y}-01-01`, ref) + 1) / (diffDays(`${y}-01-01`, `${y}-12-31`) + 1);
@@ -440,7 +468,7 @@ export function funnel(state, from, to, { activity = null } = {}) {
   const inbound = cs.filter(c => c.direction === 'entrant' && within(c.firstContactDate)).length;
   let outreach = 0, replies = 0;
   for (const [d, v] of Object.entries(state.activity || {})) if (within(d)) { outreach += Number(v.outreach) || 0; replies += Number(v.replies) || 0; }
-  const opps = liveOpps(state).filter(o => !activity || oppActivity(state, o) === activity);
+  const opps = liveOpps(state).filter(countable).filter(o => !activity || oppActivity(state, o) === activity);
   const reached = s => opps.filter(o => o.stageDates && within(o.stageDates[s])).length;
   const meetingsBooked = reached('rdv_planifie'), meetingsHeld = reached('rdv_realise'), proposals = reached('proposition');
   const signed = opps.filter(o => o.status === 'gagnee' && within(o.closedDate)).length;
@@ -462,7 +490,7 @@ export function reachedIndex(o) {
 }
 export function cohortConversion(state, { from, to, activity = null, offerId = null, source = null, includeRenewals = false } = {}) {
   const kindOk = o => includeRenewals || o.kind !== 'renouvellement';
-  const opps = liveOpps(state).filter(o => kindOk(o) && inRange(o.openedDate, from, to)
+  const opps = liveOpps(state).filter(countable).filter(o => kindOk(o) && inRange(o.openedDate, from, to)
     && (!activity || oppActivity(state, o) === activity) && (!offerId || o.offerId === offerId) && (!source || oppSource(state, o) === source));
   const at = k => opps.filter(o => reachedIndex(o) >= k).length;
   const booked = at(0), held = at(1), proposals = at(2), signed = at(3);
@@ -748,6 +776,22 @@ export function monthlySeries(state, year, activity = null) {
     const f = finance(state, monthStart(key), monthEnd(key), { activity });
     out.push({ key, objective: monthlyObjective(state, key, activity), secured: f.securedHT, collectedHT: f.collectedHT, signedHT: f.signedHT });
   }
+  return out;
+}
+// ---------- Consultation par année (sans toucher à l'exercice piloté) ----------
+// Années proposées : celles qui portent un contrat ou une échéance, plus l'exercice piloté et l'année en cours
+export function yearsWithData(state, ref = today()) {
+  const ys = new Set([Number(state.settings.year), Number(ref.slice(0, 4))]);
+  for (const k of liveContracts(state)) for (const d of [k.signDate, ...(k.installments || []).map(i => i.dueDate)]) if (d) ys.add(Number(d.slice(0, 4)));
+  return [...ys].filter(y => y >= 2000 && y <= 2100).sort((a, b) => a - b);
+}
+// Année lue dans l'adresse (#/...?annee=2026) : nulle si absente ou inconnue
+export function pickYear(state, value, ref = today()) { const y = Number(value); return yearsWithData(state, ref).includes(y) ? y : null; }
+// Contrats qui concernent une année : signés, échus ou actifs dans l'année. Renvoie Map(id du contrat -> CA HT sécurisé de l'année)
+export function contractsOfYear(state, year) {
+  const from = `${year}-01-01`, to = `${year}-12-31`; const out = new Map();
+  for (const k of liveContracts(state)) if (inRange(k.signDate, from, to) || isActiveBetween(k, from, to)) out.set(k.id, 0);
+  for (const i of allInstallments(state, { includeExcluded: true })) if (inRange(i.dueDate, from, to)) out.set(i.contract.id, round2((out.get(i.contract.id) || 0) + securedHTOf(i)));
   return out;
 }
 export function revenueByOffer(state, year) {

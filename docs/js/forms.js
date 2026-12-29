@@ -3,7 +3,7 @@ import { stagePill, sourceTag } from './pictos.js';
 import { store } from './store.js';
 import { modal, fields, field, readForm, confirmDialog, toast, badge } from './ui.js';
 import { esc, uid, today, addMonths, addDays, eur, frDate, ttc, round2, sum, num } from './util.js';
-import { STAGES, OPEN_STAGES, MATURITY, PAYMENT_MODES, CONTRACT_STATUS, ACTION_CATEGORIES, MOVEMENT_KINDS, stageLabel, ACTIVITIES, activityLabel, OPPORTUNITY_KINDS, oppKindLabel, RELATION_STATUS, relationLabel } from './schema.js';
+import { STAGES, OPEN_STAGES, FUNNEL, EARLY_STEPS, COLUMNS, columnOf, MATURITY, PAYMENT_MODES, CONTRACT_STATUS, ACTION_CATEGORIES, MOVEMENT_KINDS, stageLabel, ACTIVITIES, activityLabel, OPPORTUNITY_KINDS, oppKindLabel, RELATION_STATUS, relationLabel } from './schema.js';
 import * as C from './calc.js';
 import { setStage, buildInstallments, offerById, contactById, contactName, lastExchange, installmentTTC, contractStatus } from './calc.js';
 import { icon } from './icons.js';
@@ -33,6 +33,41 @@ export async function softDelete(collection, id, label) {
 const activityOpts = () => ACTIVITIES.map(a => ({ value: a.id, label: a.label }));
 function openOppsOf(st, contactId) { return C.oppsOf(st, contactId).filter(C.isOpenOpp); }
 
+// Cases « premiers pas » partagées par les fiches et la fenêtre d'avancement
+function stepChecks(o, prefix = '') {
+  const on = C.stepsOf(o && o.stage ? o : null);
+  return `<div class="step-checks"><span class="step-title">Déjà fait avec ce contact</span>${EARLY_STEPS.map(x => { const d = on[x.id] && o.stageDates && o.stageDates[x.id]; return field({ name: `${prefix}st_${x.id}`, label: x.label + (d ? ` (${frDate(d)})` : ''), type: 'checkbox', value: on[x.id] }); }).join('')}</div>`;
+}
+// Retire les cases des valeurs lues et en déduit l'étape à enregistrer
+function takeSteps(v) {
+  const steps = {}; for (const x of EARLY_STEPS) { steps[x.id] = !!v['st_' + x.id]; delete v['st_' + x.id]; }
+  if (v.stage === 'identifie') v.stage = C.furthestStep(steps);
+  return steps;
+}
+// Fenêtre à cocher d'un contact encore en « Contact identifié »
+export async function editSteps(key) {
+  const op = key.startsWith('c:') ? null : C.oppById(S(), key);
+  const c = contactById(S(), op ? op.contactId : key.slice(2)); if (!c) return;
+  const had = C.stepsOf(op); const rdv = had.rdv_planifie ? c.nextActionDate : null;
+  return modal({
+    title: `Où en êtes-vous avec ${contactName(c)} ?`,
+    body: `<p class="muted small">Cochez ce qui est fait, dans l'ordre que vous voulez.</p>${stepChecks(op)}<div class="rdv-date">${fields([{ name: 'rdvDate', label: 'Date du rendez-vous', type: 'date', value: rdv, hint: 'Facultatif : ajoutée à vos échéances' }])}</div><p class="small muted">Une fois le rendez-vous passé, changez l'étape en « Rendez-vous réalisé ».</p>`,
+    onOpen: root => { const box = root.querySelector('[name=st_rdv_planifie]'); const t = () => { root.querySelector('.rdv-date').hidden = !box.checked; }; t(); box.addEventListener('change', t); },
+    actions: [{ label: 'Annuler', value: null }, { label: 'Enregistrer', kind: 'primary', icon: 'check', onClick: async (close, root) => {
+      const v = readForm(root); const steps = takeSteps(v); const any = Object.values(steps).some(Boolean);
+      if (!op && !any) return close(null);
+      const changed = EARLY_STEPS.filter(x => steps[x.id] !== had[x.id]);
+      await store.update(st => {
+        const t = st.contacts.find(x => x.id === c.id); const o = op ? st.opportunities.find(x => x.id === op.id) : newOpp(st, t);
+        C.applySteps(o, steps, today()); o.updatedAt = now(); t.updatedAt = now();
+        if (steps.rdv_planifie && v.rdvDate && v.rdvDate !== rdv) { t.nextAction = 'RDV découverte'; t.nextActionDate = v.rdvDate; }
+        if (changed.length) { t.history = t.history || []; t.history.push({ id: uid('h'), date: today(), type: 'Étape', text: changed.map(x => `${x.label} : ${steps[x.id] ? 'fait' : 'décoché'}`).join(', ') }); }
+      });
+      close(true); toast(`${contactName(c)} : avancement enregistré.`, 'success');
+    } }],
+  });
+}
+
 export function contactFields(c = {}, o = null, compact = false, multi = 0) {
   const s = S().settings;
   const main = [
@@ -45,12 +80,12 @@ export function contactFields(c = {}, o = null, compact = false, multi = 0) {
     { name: 'nextActionDate', label: 'Date de relance ou de RDV', type: 'date', value: c.nextActionDate },
   ];
   const opp = multi > 1 ? `<p class="hint">${icon('info', 14)} Ce contact a ${multi} affaires en cours : modifiez-les depuis sa fiche.</p>` : `<h4 class="form-sub">${icon('target', 15)} Affaire en cours</h4>` + fields([
-    { name: 'o_stage', label: 'Étape', type: 'select', empty: false, options: STAGES.map(x => ({ value: x.id, label: x.label })), value: (o && o.stage) || 'identifie' },
+    { name: 'o_stage', label: 'Étape', type: 'select', empty: false, options: COLUMNS.map(x => ({ value: x.id, label: x.label })), value: columnOf((o && o.stage) || 'identifie') },
     { name: 'o_offerId', label: 'Offre envisagée', type: 'select', options: offersOpts(), value: o && o.offerId },
     { name: 'o_amount', label: 'Montant potentiel HT', type: 'money', value: o && o.amount, hint: 'Vide = prix de l\'offre' },
     { name: 'o_probability', label: 'Probabilité de signature', type: 'percent', value: o && o.probability, hint: 'Vide = probabilité par défaut de l\'étape' },
     { name: 'o_expectedSignDate', label: 'Signature espérée le', type: 'date', value: o && o.expectedSignDate, hint: 'Vide = estimée avec le cycle de vente' },
-  ]);
+  ]) + stepChecks(o, 'o_');
   const more = [
     { name: 'sector', label: 'Secteur d\'activité du contact', value: c.sector },
     { name: 'email', label: 'Email', type: 'email', value: c.email },
@@ -100,6 +135,7 @@ export async function editContact(id = null, preset = {}) {
         const dup = dupWarning(v, existing && existing.id);
         if (dup && !root.dataset.dupOk) { root.dataset.dupOk = '1'; throw new Error(`Doublon possible : « ${contactName(dup)} » existe déjà. Cliquez à nouveau sur Enregistrer pour confirmer.`); }
         const ov = {}; for (const k of Object.keys(v)) if (k.startsWith('o_')) { ov[k.slice(2)] = v[k]; delete v[k]; }
+        const steps = takeSteps(ov);
         let savedId = existing && existing.id; let wonOppId = null;
         await store.update(st => {
           let t = existing ? st.contacts.find(x => x.id === existing.id) : null;
@@ -117,6 +153,7 @@ export async function editContact(id = null, preset = {}) {
             if (o) logStage(t, prev, ov.stage);
             if (ov.stage === 'signe') wonOppId = op.id;
           }
+          C.applySteps(op, steps, !o ? op.openedDate : today());
         });
         close(savedId);
         toast('Contact enregistré.', 'success');
@@ -139,7 +176,7 @@ export async function editOpportunity(id = null, preset = {}) {
   const cohorts = C.live(S().cohorts || []);
   const body = `<p class="lead-in">Contact : <strong>${esc(contactName(contact))}</strong>${contact.company ? ` (${esc(contact.company)})` : ''}</p>` + fields([
     { name: 'kind', label: 'Type d\'affaire', type: 'select', empty: false, options: OPPORTUNITY_KINDS.map(k => ({ value: k.id, label: k.label })), value: o.kind || (isClient ? 'renouvellement' : 'nouvelle') },
-    { name: 'stage', label: 'Étape', type: 'select', empty: false, options: STAGES.map(x => ({ value: x.id, label: x.label })), value: o.stage || 'identifie' },
+    { name: 'stage', label: 'Étape', type: 'select', empty: false, options: COLUMNS.map(x => ({ value: x.id, label: x.label })), value: columnOf(o.stage || 'identifie') },
     { name: 'offerId', label: 'Offre envisagée', type: 'select', options: offersOpts(true), value: o.offerId },
     { name: 'activity', label: 'Activité', type: 'select', options: activityOpts(), value: o.activity, emptyLabel: `Selon l'offre${of ? ` (${activityLabel(of.activity)})` : ''}`, hint: 'À préciser si la vente ne suit pas le rattachement de l\'offre' },
     { name: 'source', label: 'Source de cette affaire', type: 'select', options: S().settings.sources, value: o.source ?? contact.source, hint: 'Un client peut revenir par un autre canal' },
@@ -151,7 +188,7 @@ export async function editOpportunity(id = null, preset = {}) {
     ...(cohorts.length ? [{ name: 'cohortId', label: 'Cohorte Les Pépites visée', type: 'select', options: cohorts.map(x => ({ value: x.id, label: x.name })), value: o.cohortId, emptyLabel: 'Aucune' }] : []),
     { name: 'lostReason', label: 'Raison si non signée', value: o.lostReason, placeholder: 'Ex. : budget, timing, choix d\'un autre prestataire' },
     { name: 'notes', label: 'Notes sur l\'affaire', type: 'textarea', full: true, rows: 2, value: o.notes },
-  ]);
+  ]) + stepChecks(existing || preset);
   const hasContract = existing && existing.contractId && S().contracts.some(k => k.id === existing.contractId && !k.deletedAt);
   return modal({
     title: existing ? 'Modifier l\'opportunité' : 'Nouvelle opportunité', wide: true, body,
@@ -159,7 +196,7 @@ export async function editOpportunity(id = null, preset = {}) {
       ...(existing && !hasContract ? [{ label: 'Supprimer', kind: 'ghost-danger', icon: 'trash', onClick: async close => { if (await softDelete('opportunities', existing.id, 'cette opportunité')) close(null); } }] : []),
       { label: 'Annuler', value: null },
       { label: 'Enregistrer', kind: 'primary', icon: 'check', onClick: async (close, root) => {
-        const v = readForm(root, { stage: x => (hasContract && x !== 'signe' ? 'Affaire liée à un contrat : elle reste « Signé »' : null) });
+        const v = readForm(root, { stage: x => (hasContract && x !== 'signe' ? 'Affaire liée à un contrat : elle reste « Signé »' : null) }); const steps = takeSteps(v);
         let savedId = existing && existing.id; let won = false;
         await store.update(st => {
           let t = existing ? st.opportunities.find(x => x.id === existing.id) : null;
@@ -169,6 +206,7 @@ export async function editOpportunity(id = null, preset = {}) {
           const stage = v.stage; delete v.stage;
           Object.assign(t, v, { activity: v.activity || null, cohortId: v.cohortId || null, updatedAt: now() });
           if (stage !== prev) { C.setStage(t, stage, existing ? today() : v.openedDate); if (existing) logStage(ct, prev, stage); won = stage === 'signe' && !t.contractId; }
+          C.applySteps(t, steps, existing ? today() : v.openedDate);
         });
         close(savedId); toast('Opportunité enregistrée.', 'success');
         if (won) await offerContract(o.contactId, savedId);
@@ -185,7 +223,11 @@ export async function moveCard(key, stage) {
   const c = contactById(st0, contactId); if (!c) return;
   const op0 = isContact ? null : C.oppById(st0, key);
   if (op0 && op0.stage === stage) return;
-  if (!op0 && stage === 'identifie') return;
+  // Retour en « Contact identifié » : les cases déjà cochées sont conservées
+  if (op0 && op0.status === 'ouverte' && stage === 'identifie') { if (columnOf(op0.stage) === 'identifie') return; stage = C.furthestStep(C.stepsOf(op0)); }
+  const client = !op0 && C.isClient(st0, c);
+  if (!op0 && stage === (client ? 'signe' : 'identifie')) return;
+  if (client && !OPEN_STAGES.includes(stage)) { toast('Ce client a un contrat : pour annuler, changez le statut de son contrat dans Clients.', 'error', 6000); return; }
   if (op0 && op0.contractId && op0.status === 'gagnee' && !OPEN_STAGES.includes(stage)) { toast('Cette affaire est liée à un contrat : modifiez le contrat (statut annulé) plutôt que l\'étape.', 'error', 6000); return; }
   let targetId = null; let created = false;
   await store.update(st => {
@@ -203,14 +245,102 @@ export async function moveCard(key, stage) {
   toast(`${contactName(c)} : ${stageLabel(stage)}${created ? ' (opportunité créée)' : ''}`, 'success');
   if (stage === 'signe') await offerContract(contactId, targetId);
 }
+// Changement d'étape depuis la liste. Une affaire déjà close demande une précision, pour ne rien créer par surprise.
+export async function changeStage(key, stage) {
+  const op = key.startsWith('c:') ? null : C.oppById(S(), key);
+  if (!op || op.status === 'ouverte' || op.stage === stage) return moveCard(key, stage);
+  const name = esc(contactName(contactById(S(), op.contactId)));
+  const k = op.contractId && S().contracts.find(x => x.id === op.contractId && !x.deletedAt);
+  if (k && !OPEN_STAGES.includes(stage)) {
+    const go = await confirmDialog({ title: 'Cette affaire a un contrat', text: `Pour annuler la signature de <strong>${name}</strong>, passez le statut de son contrat à « Annulé » : ses échéances non payées sortiront du chiffre d'affaires.`, confirmLabel: 'Ouvrir le contrat' });
+    if (go) await editContract(k.id);
+    return;
+  }
+  const choice = await modal({
+    title: `${contactName(contactById(S(), op.contactId))} : ${stageLabel(stage)}`,
+    body: `<p class="confirm-text">Cette affaire est actuellement « ${esc(stageLabel(op.stage))} ». ${k ? 'Elle est liée à un contrat, elle reste donc signée. Souhaitez-vous ouvrir une nouvelle affaire pour ce client ?' : 'S\'agit-il d\'une correction ou d\'une nouvelle affaire avec ce contact ?'}</p>`,
+    actions: [{ label: 'Annuler', value: null }, ...(OPEN_STAGES.includes(stage) ? [{ label: 'Nouvelle affaire', kind: k ? 'primary' : '', value: 'new' }] : []), ...(k ? [] : [{ label: 'Corriger l\'étape', kind: 'primary', value: 'fix' }])],
+  });
+  if (choice === 'new') return moveCard(key, stage);
+  if (choice !== 'fix') return;
+  await store.update(st => {
+    const o = st.opportunities.find(x => x.id === key); const prev = o.stage;
+    // Une correction efface les étapes franchies par erreur, sinon elles fausseraient les taux de conversion
+    const keep = ['reflexion', 'non_signe'].includes(stage) ? FUNNEL.indexOf('proposition') : FUNNEL.indexOf(stage);
+    if (o.stageDates) FUNNEL.slice(keep + 1).forEach(x => { delete o.stageDates[x]; });
+    if (o.stageDates && stage !== 'non_signe') delete o.stageDates.non_signe;
+    if (stage === 'identifie') stage = C.furthestStep(C.stepsOf(o));
+    C.setStage(o, stage, today()); o.updatedAt = now();
+    logStage(st.contacts.find(x => x.id === o.contactId), prev, stage, ' (correction)');
+  });
+  toast(`Étape corrigée : ${stageLabel(stage)}.`, 'success');
+  if (stage === 'signe') await offerContract(op.contactId, key);
+}
+
+// Changement de statut d'un contrat depuis la liste des clients
+export async function changeContractStatus(id, status) {
+  const k = S().contracts.find(x => x.id === id); if (!k || contractStatus(k) === status) return;
+  const lab = x => (CONTRACT_STATUS.find(c => c.id === x) || {}).label || x;
+  const eff = contractStatus({ ...k, status });
+  if (eff !== status) {
+    const go = await confirmDialog({ title: `Statut « ${lab(status)} » impossible avec ces dates`, text: `Le contrat va du ${frDate(k.startDate)}${k.endDate ? ` au ${frDate(k.endDate)}` : ''} : le cockpit le considère donc comme « ${esc(lab(eff))} ». Pour changer ce statut, modifiez les dates du contrat.`, confirmLabel: 'Ouvrir le contrat' });
+    if (go) await editContract(id);
+    return;
+  }
+  if (status === 'annule' || status === 'suspendu') {
+    const due = round2(sum((k.installments || []).filter(i => !i.paidAt), i => Number(i.amountHT) || 0));
+    const ok = await confirmDialog({ title: `Passer ce contrat en « ${lab(status)} »`, text: `Contrat de <strong>${esc(contactName(contactById(S(), k.contactId)))}</strong>. ${due ? `Ses échéances non soldées (${eur(due)} HT) ne compteront plus dans votre chiffre d'affaires sécurisé.` : 'Tout est déjà encaissé : le chiffre d\'affaires ne change pas.'} Vous pourrez revenir en arrière.`, confirmLabel: 'Confirmer', danger: status === 'annule' });
+    if (!ok) return;
+  }
+  await store.update(st => { const t = st.contracts.find(x => x.id === id); t.status = status; t.updatedAt = now(); });
+  toast(`Statut du contrat : ${lab(status)}.${['annule', 'termine'].includes(status) ? ' Pour le retrouver, cochez « Afficher les contrats terminés et annulés ».' : ''}`, 'success', 6000);
+}
 // Compatibilité : déplacement à partir d'un contact (son affaire principale)
 export async function moveStage(contactId, stage) { const o = C.mainOpp(S(), contactId); return moveCard(o && o.status === 'ouverte' ? o.id : (o ? o.id : 'c:' + contactId), stage); }
 
+// Après une signature : la vente est peut-être déjà saisie chez les clients. Sinon, il reste à indiquer montant et paiements.
 async function offerContract(contactId, opportunityId = null) {
   const o = opportunityId && C.oppById(S(), opportunityId);
   if (o && o.contractId) return;
-  const go = await confirmDialog({ title: 'Félicitations pour cette signature', text: 'Créer maintenant le contrat ? Les informations de l\'affaire sont reprises automatiquement (aucune ressaisie). Le contrat alimente le chiffre d\'affaires signé, l\'échéancier et le prévisionnel de trésorerie.', confirmLabel: 'Créer le contrat' });
-  if (go) await editContract(null, { contactId, opportunityId });
+  const name = contactName(contactById(S(), contactId));
+  const found = o ? C.matchingContracts(S(), contactId) : [];
+  if (found.length) {
+    const label = k => `${contactName(contactById(S(), k.contactId))} · ${(offerById(S(), k.offerId) || {}).name || 'Offre'} · ${eur(k.amountHT)} HT · signé le ${frDate(k.signDate)}`;
+    const choice = await modal({
+      title: `${name} : vente déjà enregistrée ?`,
+      body: `<p class="confirm-text">Vos clients contiennent déjà ${found.length > 1 ? 'ces ventes' : 'cette vente'}. Est-ce la même ?</p>${found.length > 1 ? fields([{ name: 'k', label: 'Vente concernée', type: 'select', empty: false, full: true, options: found.map(k => ({ value: k.id, label: label(k) })), value: found[0].id }]) : `<p class="note"><strong>${esc(label(found[0]))}</strong></p>`}<p class="small muted">Si c'est la même, il n'y a rien à ressaisir et votre chiffre d'affaires ne change pas.</p>`,
+      actions: [
+        { label: 'Plus tard', value: null },
+        { label: 'Non, c\'est une nouvelle vente', value: 'new' },
+        { label: 'Oui, c\'est la même', kind: 'primary', icon: 'check', onClick: (close, root) => { const sel = root.querySelector('[name=k]'); close({ id: sel ? sel.value : found[0].id }); } },
+      ],
+    });
+    if (choice && choice.id) { await linkToContract(opportunityId, choice.id); toast(`${name} : c'est relié à la vente déjà enregistrée.`, 'success'); return; }
+    if (choice !== 'new') return;
+  } else {
+    const go = await modal({
+      title: 'Félicitations pour cette signature',
+      body: `<p class="confirm-text"><strong>${esc(name)}</strong> est maintenant « Signé ». Pour que cette vente compte dans votre chiffre d'affaires, indiquez son montant et ses dates de paiement.</p><p class="small muted">Aucun document n'est créé ni envoyé au client.</p>`,
+      actions: [{ label: 'Plus tard', value: false }, { label: 'Indiquer le montant et les paiements', kind: 'primary', value: true }],
+    });
+    if (!go) return;
+  }
+  await editContract(null, { contactId, opportunityId });
+}
+// Relie une affaire signée à un contrat déjà saisi, sans compter la vente deux fois
+async function linkToContract(oppId, contractId) {
+  await store.update(st => {
+    const o = st.opportunities.find(x => x.id === oppId); const k = st.contracts.find(x => x.id === contractId);
+    const main = k.opportunityId && k.opportunityId !== o.id ? st.opportunities.find(x => x.id === k.opportunityId && !x.deletedAt) : null;
+    o.updatedAt = now(); o.closedDate = k.signDate || o.closedDate;
+    if (!main) { Object.assign(o, { contractId: k.id, amount: k.amountHT, offerId: k.offerId || o.offerId }); k.opportunityId = o.id; return; }
+    if (main.contactId !== o.contactId) { Object.assign(o, { contractId: k.id, sameSaleAs: main.id }); return; }
+    // Même client, même vente : une seule affaire est gardée, avec les dates les plus anciennes de son parcours
+    main.stageDates = main.stageDates || {};
+    for (const [x, d] of Object.entries(o.stageDates || {})) if (x !== 'signe' && x !== 'non_signe' && d && (!main.stageDates[x] || d < main.stageDates[x])) main.stageDates[x] = d;
+    if (o.openedDate && (!main.openedDate || o.openedDate < main.openedDate)) main.openedDate = o.openedDate;
+    main.notes = [main.notes, o.notes].filter(Boolean).join('\n'); main.updatedAt = now(); o.deletedAt = now();
+  });
 }
 
 export async function logExchange(contactId, preset = {}) {

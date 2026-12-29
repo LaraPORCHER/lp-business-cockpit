@@ -13,7 +13,9 @@ test('démonstration version 2 : opportunités, cohortes, objectifs par activit�
   const s = buildDemoState(REF);
   assert.equal(s.meta.schemaVersion, 2);
   assert.ok(s.opportunities.length > s.contracts.length, 'une opportunité par contrat + affaires en cours');
-  assert.ok(s.contracts.every(k => k.opportunityId && s.opportunities.some(o => o.id === k.opportunityId)));
+  // Un seul contrat volontairement sans affaire (cas « cliente sans affaire »), tous les autres sont rattachés
+  assert.equal(s.contracts.filter(k => !k.opportunityId).length, 1);
+  assert.ok(s.contracts.filter(k => k.opportunityId).every(k => s.opportunities.some(o => o.id === k.opportunityId)));
   assert.ok(s.cohorts.length >= 2);
   assert.ok(s.opportunities.some(o => o.kind === 'renouvellement' && o.status === 'ouverte'));
   assert.ok(C.allInstallments(s).some(i => C.installmentState(i) === 'partiel'));

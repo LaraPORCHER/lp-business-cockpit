@@ -93,7 +93,7 @@ test('données de démonstration : cohérentes, fictives et exploitables par tou
   const s = buildDemoState('2027-03-15');
   assert.deepEqual(validateState(s), []);
   assert.equal(s.meta.demo, true);
-  assert.ok(s.contacts.every(c => /exemple\.invalid$/.test(c.email)), 'emails non routables');
+  assert.ok(s.contacts.every(c => /\.invalid$/.test(c.email)), 'emails non routables');
   assert.ok(s.contracts.length >= 5);
   const rows = C.forecast12(s, '2027-03-15');
   assert.ok(rows.some(r => r.securedHT > 0));

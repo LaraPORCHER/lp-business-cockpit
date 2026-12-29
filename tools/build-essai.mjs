@@ -41,11 +41,11 @@ patch('js/main.js', [
   ["  if (navigator.storage && navigator.storage.persist) { try { const p = await navigator.storage.persist(); window.__persisted = p; } catch { /* ignore */ } }\n", ''],
   ['  registerSW();\n  await onboarding();', "  if (store.mode !== 'demo' || !store.state.contacts.length) { const { loadDemo } = await import('./demo.js'); await loadDemo(); }"],
   ['<strong>MODE DÉMONSTRATION :</strong> données fictives, séparées de vos données réelles.</span><button class="btn btn-sm" data-exit-demo>Revenir à mes données</button>',
-   '<strong>VERSION D\'ESSAI 2.0 :</strong> données fictives uniquement. Votre appli installée et vos données ne sont pas concernées.</span>'],
+   '<strong>VERSION D\'ESSAI 2.0.1 :</strong> données fictives uniquement. Votre appli installée et vos données ne sont pas concernées.</span>'],
 ]);
 patch('index.html', [
   ['<link rel="manifest" href="manifest.webmanifest">', ''],
   [/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''],
-  ['<title>LP Business Cockpit 360°</title>', '<title>Essai 2.0 · LP Business Cockpit 360°</title>\n  <meta name="claude:search" content="Version d\'essai d\'un cockpit de pilotage commercial pour indépendant : tableau de bord, objectifs par activité, pipeline d\'opportunités, clients, finances et brief stratégique. Données fictives de démonstration, interface bleu roi et doré.">'],
+  ['<title>LP Business Cockpit 360°</title>', '<title>Essai 2.0.1 · LP Business Cockpit 360°</title>\n  <meta name="claude:search" content="Version d\'essai d\'un cockpit de pilotage commercial pour indépendant : tableau de bord, objectifs par activité, pipeline d\'opportunités, clients, finances et brief stratégique. Données fictives de démonstration, interface bleu roi et doré.">'],
 ]);
 console.log(`Version d'essai générée dans ${out}`);
