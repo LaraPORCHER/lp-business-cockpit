@@ -39,7 +39,7 @@ export function buildDemoState(ref = today()) {
   const nexts = [null, null, null, null, null, -3, 0, 2, 1, 4, -1, 1, null, null, 5, null];
   people.forEach((p, i) => {
     const first = addDays(ref, -ages[i]);
-    const c = { id: uid('ct'), firstName: p[0], lastName: p[1], company: p[2], activity: p[3], email: `${p[0].toLowerCase()}.exemple${i}@exemple.invalid`, phone: '', source: p[4], direction: p[5], firstContactDate: first, need: 'Besoin fictif : structurer sa démarche commerciale', offerId: (i % 5 === 3 ? off('entreprise') : i % 4 === 2 ? off('collectif') : off('individuel')).id, amount: null, probability: null, maturity: ['Froid', 'Tiède', 'Chaud'][i % 3], stage: 'identifie', nextAction: nexts[i] === null ? '' : ['Relancer par message', 'Envoyer la proposition', 'Préparer le RDV découverte', 'Appeler'][i % 4], nextActionDate: nexts[i] === null ? null : addDays(ref, nexts[i]), history: [{ id: uid('h'), date: first, type: 'Message', text: 'Premier échange (fictif)' }], notes: 'DONNÉE FICTIVE DE DÉMONSTRATION', createdAt: new Date().toISOString(), stageDates: {} };
+    const c = { id: uid('ct'), firstName: p[0], lastName: p[1], company: p[2], activity: p[3], email: `${p[0].toLowerCase()}@exemple${i}.invalid`, phone: '', source: p[4], direction: p[5], firstContactDate: first, need: 'Besoin fictif : structurer sa démarche commerciale', offerId: (i % 5 === 3 ? off('entreprise') : i % 4 === 2 ? off('collectif') : off('individuel')).id, amount: null, probability: null, maturity: ['Froid', 'Tiède', 'Chaud'][i % 3], stage: 'identifie', nextAction: nexts[i] === null ? '' : ['Relancer par message', 'Envoyer la proposition', 'Préparer le RDV découverte', 'Appeler'][i % 4], nextActionDate: nexts[i] === null ? null : addDays(ref, nexts[i]), history: [{ id: uid('h'), date: first, type: 'Message', text: 'Premier échange (fictif)' }], notes: 'DONNÉE FICTIVE DE DÉMONSTRATION', createdAt: new Date().toISOString(), stageDates: {} };
     const path = ['identifie', 'relation', 'interet', 'rdv_planifie', 'rdv_realise', 'proposition', 'reflexion', 'signe'];
     const target = stages[i]; const ti = path.indexOf(target);
     if (ti >= 0) path.slice(0, ti + 1).forEach((stg, j) => setStage(c, stg, addDays(first, Math.min(ages[i] - 1, j * 4))));
@@ -108,16 +108,24 @@ function enrichV2(st, ref) {
     const sign = addDays(ref, -age), start = addDays(sign, 14), at = new Date().toISOString();
     const inst = buildInstallments({ amountHT: of.priceHT, tvaRate: 20, startDate: start, mode: of.paymentMode, count: of.installments });
     inst.forEach(x => { x.invoicedAt = x.dueDate; x.payments = [{ id: uid('pay'), date: x.dueDate, amountTTC: ttc(x.amountHT, 20) }]; x.paidAt = x.dueDate; x.paidTTC = ttc(x.amountHT, 20); });
-    const c = { ...JSON.parse(JSON.stringify(st.contacts[0])), id: uid('ct'), firstName, lastName, company, email: `${kind}.ancien@exemple.invalid`, firstContactDate: addDays(sign, -30), nextAction: '', nextActionDate: null, history: [], maturity: '' };
+    const c = { ...JSON.parse(JSON.stringify(st.contacts[0])), id: uid('ct'), firstName, lastName, company, email: `contact@${kind}-ancien.invalid`, firstContactDate: addDays(sign, -30), nextAction: '', nextActionDate: null, history: [], maturity: '' };
     const o = { ...JSON.parse(JSON.stringify(st.opportunities[0])), id: uid('opp'), contactId: c.id, kind: 'nouvelle', offerId: of.id, activity: null, source: c.source, amount: of.priceHT, probability: null, stageDates: {}, openedDate: addDays(sign, -30), closedDate: null, cohortId: null, notes: '' };
     setStage(o, 'signe', sign);
     const k = { id: uid('ctr'), contactId: c.id, opportunityId: o.id, offerId: of.id, activity: null, cohortId: null, amountHT: of.priceHT, tvaRate: 20, signDate: sign, startDate: start, endDate: addDays(addMonths(start, of.durationMonths || 1), -1), paymentMode: of.paymentMode, installmentsCount: inst.length, sessionsPlanned: of.sessions, sessionsDone: of.sessions || 0, nextSession: null, status: 'en_cours', groupName: '', notes: 'Contrat fictif', installments: inst, createdAt: at };
     o.contractId = k.id; st.contacts.push(c); st.opportunities.push(o); st.contracts.push(k);
   });
+  clientCases(st, ref);
   // Paiement partiel sur une échéance passée
   const withPaid = st.contracts.find(k => k.installments.filter(i => i.paidAt).length >= 2);
   if (withPaid) { const i = withPaid.installments.filter(x => x.paidAt).pop(); i.payments = [{ id: uid('pay'), date: i.paidAt, amountTTC: Math.round(i.paidTTC / 2) }]; i.paidAt = null; syncInstallment(i, withPaid); }
   return st;
+}
+// Cas fictifs : une cliente sans affaire, et une collègue d'une entreprise déjà cliente
+function clientCases(st, ref) {
+  const alice = st.contacts.find(c => c.firstName === 'Alice'); const victor = st.contacts.find(c => c.firstName === 'Victor'); if (!alice || !victor) return;
+  st.opportunities = st.opportunities.filter(o => o.contactId !== alice.id); st.contracts.forEach(k => { if (k.contactId === alice.id) k.opportunityId = null; });
+  const c = { ...JSON.parse(JSON.stringify(victor)), id: uid('ct'), firstName: 'Zoé', lastName: 'Fictive', email: 'zoe@entreprise-ancien.invalid', firstContactDate: addDays(ref, -500) }; st.contacts.push(c);
+  const o = { ...JSON.parse(JSON.stringify(st.opportunities.find(x => x.contactId === victor.id))), id: uid('opp'), contactId: c.id, contractId: null, amount: null, stageDates: {}, openedDate: addDays(ref, -500), closedDate: null }; setStage(o, 'reflexion', addDays(ref, -490)); st.opportunities.push(o);
 }
 function C_offer(st, id) { return st.settings.offers.find(o => o.id === id); }
 

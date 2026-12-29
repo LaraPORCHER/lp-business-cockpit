@@ -16,7 +16,7 @@ const SORTS = {
   affaire: { v: (s, it) => (it.o ? `${oppKindLabel(it.o.kind)} ${activityLabel(C.oppActivity(s, it.o), true)}` : '') },
   source: { v: (s, it) => (it.o ? C.oppSource(s, it.o) : it.c.source) },
   etape: { v: (s, it) => STAGE_ORDER.indexOf(it.stage) },
-  montant: { v: (s, it) => (it.o ? C.oppAmount(s, it.o) : null), dir: -1 },
+  montant: { v: (s, it) => (it.o || it.contracts ? itemAmount(s, it) : null), dir: -1 },
   proba: { v: (s, it) => (it.o ? C.oppProba(s, it.o) : null), dir: -1 },
   action: { v: (s, it) => it.c.nextAction },
   relance: { v: (s, it) => it.c.nextActionDate },
@@ -29,23 +29,29 @@ export function pipelineItems(s) {
   const byContact = new Map();
   for (const o of C.liveOpps(s)) { if (!byContact.has(o.contactId)) byContact.set(o.contactId, []); byContact.get(o.contactId).push(o); }
   const items = [];
+  const signed = new Map();
+  for (const k of C.liveContracts(s)) if (k.status !== 'annule') { if (!signed.has(k.contactId)) signed.set(k.contactId, []); signed.get(k.contactId).push(k); }
   for (const c of C.live(s.contacts)) {
     const os = (byContact.get(c.id) || []).sort((a, b) => String(b.openedDate || '').localeCompare(String(a.openedDate || '')));
     const open = os.filter(C.isOpenOpp);
     if (open.length) for (const o of open) items.push({ key: o.id, c, o, stage: o.stage });
     else if (os.length) items.push({ key: os[0].id, c, o: os[0], stage: os[0].stage });
+    else if (signed.has(c.id)) items.push({ key: 'c:' + c.id, c, o: null, stage: 'signe', contracts: signed.get(c.id) });
     else items.push({ key: 'c:' + c.id, c, o: null, stage: 'identifie' });
   }
   return items;
 }
 
+// Montant d'une ligne : celui de l'affaire, sinon le total des contrats du client
+const itemAmount = (s, it) => (it.o ? C.oppAmount(s, it.o) : it.contracts ? it.contracts.reduce((a, k) => a + (Number(k.amountHT) || 0), 0) : 0);
+
 function filtered(s, ref) {
   const q = normalize(F.q); const wkEnd = addDays(weekStart(ref), 6);
-  return pipelineItems(s).filter(({ c, o, stage }) => {
+  return pipelineItems(s).filter(({ c, o, stage, contracts }) => {
     if (q && !normalize(`${c.firstName} ${c.lastName} ${c.company} ${c.sector} ${c.email} ${c.need} ${c.notes} ${o ? o.notes : ''}`).includes(q)) return false;
-    if (F.offer && (!o || o.offerId !== F.offer)) return false;
+    if (F.offer && !(o ? o.offerId === F.offer : (contracts || []).some(k => k.offerId === F.offer))) return false;
     if (F.source && (o ? C.oppSource(s, o) : c.source) !== F.source) return false;
-    if (F.activity && (!o || C.oppActivity(s, o) !== F.activity)) return false;
+    if (F.activity && !(o ? C.oppActivity(s, o) === F.activity : (contracts || []).some(k => C.contractActivity(s, k) === F.activity))) return false;
     if (F.stage && stage !== F.stage) return false;
     const open = OPEN_STAGES.includes(stage);
     if (F.relance === 'retard' && !(open && c.nextActionDate && c.nextActionDate < ref)) return false;
@@ -60,13 +66,13 @@ function filtered(s, ref) {
 
 function card(s, it, ref) {
   const { c, o, key, stage } = it;
-  const amt = o ? C.oppAmount(s, o) : 0; const late = c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(stage);
+  const amt = itemAmount(s, it); const late = c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(stage);
   const kind = o && o.kind !== 'nouvelle' ? `<span class="kind-tag">${icon('rotate-ccw', 11)}${esc(oppKindLabel(o.kind))}</span>` : '';
   const act = o && (o.offerId || o.activity) ? `<span class="act-tag">${esc(activityLabel(C.oppActivity(s, o), true))}</span>` : '';
   return `<article class="kcard ${late ? 'kcard-late' : ''}" draggable="true" data-id="${esc(key)}" tabindex="0">
     <div class="kcard-top">${avatar(c)}<div class="kcard-id"><a href="#" data-view-contact="${c.id}" class="kcard-name">${esc(C.contactName(c))}</a>${c.company ? `<div class="kcard-sub">${esc(c.company)}</div>` : ''}</div>${c.maturity === 'Chaud' ? `<span class="hot" title="Chaud">${icon('flame', 13)}</span>` : ''}</div>
     ${kind || act ? `<div class="kcard-tags">${kind}${act}</div>` : ''}
-    <div class="kcard-meta">${amt ? `<span>${eur(amt)}</span><span class="kproba">${C.oppProba(s, o)} %</span>` : `<span class="muted">${o ? 'Montant à préciser' : 'Pas encore d\'affaire'}</span>`}</div>
+    <div class="kcard-meta">${amt ? `<span>${eur(amt)}</span>${o ? `<span class="kproba">${C.oppProba(s, o)} %</span>` : ''}` : `<span class="muted">${o ? (o.sameSaleAs ? 'Compté sur une autre fiche' : 'Montant à préciser') : it.contracts ? 'Client' : 'Pas encore d\'affaire'}</span>`}</div>
     ${(o ? C.oppSource(s, o) : c.source) ? `<div class="kcard-src">${sourceTag(o ? C.oppSource(s, o) : c.source)}</div>` : ''}
     <div class="kcard-next ${late ? 'late' : ''}">${icon('clock', 13)}${c.nextActionDate ? `${frDate(c.nextActionDate)} · ${esc(c.nextAction || 'Relance')}` : '<em>Aucune prochaine action</em>'}</div>
     <div class="kcard-foot"><select data-move="${esc(key)}" aria-label="Déplacer vers une autre étape">${STAGES.map(st => `<option value="${st.id}" ${st.id === stage ? 'selected' : ''}>${esc(st.label)}</option>`).join('')}</select>${o ? `<button class="icon-btn" data-edit-opp="${o.id}" title="Modifier l'affaire">${icon('edit', 15)}</button>` : ''}<button class="icon-btn" data-log="${c.id}" title="Enregistrer un échange">${icon('message', 15)}</button></div>
@@ -102,15 +108,15 @@ export default {
     else if (F.view === 'liste') {
       const sorted = sortRows(list, it => SORTS[F.sort.key].v(s, it), F.sort.dir, it => C.contactName(it.c)).slice(0, F.listMax);
       // Trié par étape : un intertitre par groupe, avec le nombre et le montant total
-      const groupRow = (stage, prev) => { if (F.sort.key !== 'etape' || stage === prev) return ''; const g = list.filter(it => it.stage === stage); const tot = g.reduce((a, it) => a + (it.o ? C.oppAmount(s, it.o) : 0), 0); return `<tr class="grp-row"><td colspan="9">${esc(stageLabel(stage))} <span class="kcount">${g.length}</span>${tot ? ` <b>${eur(tot)}</b>` : ''}</td></tr>`; };
+      const groupRow = (stage, prev) => { if (F.sort.key !== 'etape' || stage === prev) return ''; const g = list.filter(it => it.stage === stage); const tot = g.reduce((a, it) => a + itemAmount(s, it), 0); return `<tr class="grp-row"><td colspan="9">${esc(stageLabel(stage))} <span class="kcount">${g.length}</span>${tot ? ` <b>${eur(tot)}</b>` : ''}</td></tr>`; };
       body = `<div class="card table-wrap"><table class="table"><thead><tr>${sortTh('Contact', 'contact', F.sort)}${sortTh('Affaire', 'affaire', F.sort)}${sortTh('Source', 'source', F.sort)}${sortTh('Étape', 'etape', F.sort)}${sortTh('Montant', 'montant', F.sort, 'num')}${sortTh('Proba.', 'proba', F.sort, 'num')}${sortTh('Prochaine action', 'action', F.sort)}${sortTh('Relance', 'relance', F.sort)}<th></th></tr></thead><tbody>
-      ${sorted.map(({ c, o, stage, key }, i) => `${groupRow(stage, i && sorted[i - 1].stage)}<tr><td><div class="who">${avatar(c)}<div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<div class="small muted">${esc(c.company)}</div>` : ''}</div></div>${c.direction === 'entrant' ? ' ' + badge('Entrant', 'gold') : ''}${c.relationStatus ? ' ' + badge(relationLabel(c.relationStatus)) : ''}</td><td>${o ? `${esc(oppKindLabel(o.kind))}<div class="small muted">${esc(activityLabel(C.oppActivity(s, o), true))}</div>` : '<span class="muted">Aucune</span>'}</td><td>${sourceTag(o ? C.oppSource(s, o) : c.source)}</td><td>${stageSelect(stage, STAGES, `data-stage-of="${esc(key)}" aria-label="Étape de ${esc(C.contactName(c))}"`)}</td><td class="num">${o ? eur(C.oppAmount(s, o)) : '–'}</td><td class="num">${o ? C.oppProba(s, o) + ' %' : '–'}</td><td>${esc(c.nextAction)}</td><td><span class="date ${c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(stage) ? 'late' : ''}">${frDate(c.nextActionDate)}</span></td><td class="actions"><button class="icon-btn" data-log="${c.id}" title="Échange">${icon('message', 15)}</button>${o ? `<button class="icon-btn" data-edit-opp="${o.id}" title="Modifier l'affaire">${icon('target', 15)}</button>` : ''}<button class="icon-btn" data-edit-contact="${c.id}" title="Modifier le contact">${icon('edit', 15)}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucun contact ne correspond aux filtres.</td></tr>'}
+      ${sorted.map(({ c, o, stage, key, contracts }, i) => `${groupRow(stage, i && sorted[i - 1].stage)}<tr><td><div class="who">${avatar(c)}<div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<div class="small muted">${esc(c.company)}</div>` : ''}</div></div>${c.direction === 'entrant' ? ' ' + badge('Entrant', 'gold') : ''}${c.relationStatus ? ' ' + badge(relationLabel(c.relationStatus)) : ''}</td><td>${o ? `${esc(oppKindLabel(o.kind))}<div class="small muted">${esc(activityLabel(C.oppActivity(s, o), true))}</div>` : contracts ? `${contracts.length} contrat${contracts.length > 1 ? 's' : ''}` : '<span class="muted">Aucune</span>'}</td><td>${sourceTag(o ? C.oppSource(s, o) : c.source)}</td><td>${stageSelect(stage, STAGES, `data-stage-of="${esc(key)}" aria-label="Étape de ${esc(C.contactName(c))}"`)}</td><td class="num">${o || contracts ? eur(itemAmount(s, { o, contracts })) : '–'}</td><td class="num">${o ? C.oppProba(s, o) + ' %' : '–'}</td><td>${esc(c.nextAction)}</td><td><span class="date ${c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(stage) ? 'late' : ''}">${frDate(c.nextActionDate)}</span></td><td class="actions"><button class="icon-btn" data-log="${c.id}" title="Échange">${icon('message', 15)}</button>${o ? `<button class="icon-btn" data-edit-opp="${o.id}" title="Modifier l'affaire">${icon('target', 15)}</button>` : ''}<button class="icon-btn" data-edit-contact="${c.id}" title="Modifier le contact">${icon('edit', 15)}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucun contact ne correspond aux filtres.</td></tr>'}
       </tbody></table>${list.length > F.listMax ? `<div class="row-end"><button class="btn btn-sm" data-list-more>Afficher ${Math.min(200, list.length - F.listMax)} de plus (${list.length - F.listMax} restants)</button></div>` : ''}</div>`;
     } else {
       const stages = F.showClosed ? STAGES : STAGES.filter(x => !['non_signe'].includes(x.id));
       const urgency = it => it.c.nextActionDate || '9999';
       body = `<div class="kanban" id="kanban">${stages.map(st => {
-        const items = list.filter(it => it.stage === st.id); const tot = items.reduce((a, it) => a + (it.o ? C.oppAmount(s, it.o) : 0), 0);
+        const items = list.filter(it => it.stage === st.id); const tot = items.reduce((a, it) => a + itemAmount(s, it), 0);
         const full = F.expanded.has(st.id) || items.length <= COL_MAX;
         const shown = full ? items : items.slice().sort((a, b) => urgency(a).localeCompare(urgency(b)) || (b.o ? C.oppAmount(s, b.o) : 0) - (a.o ? C.oppAmount(s, a.o) : 0)).slice(0, COL_MAX);
         return `<section class="kcol ${st.id === 'signe' ? 'kcol-win' : ''}" data-stage="${st.id}"><header>${stageChip(st.id)}<h4>${esc(st.label)}</h4><span class="kcount">${items.length}</span><div class="ksum">${tot ? eur(tot) : ''}</div></header><div class="kcol-body">${shown.map(it => card(s, it, ref)).join('')}${full ? '' : `<button class="btn btn-sm btn-block" data-expand="${st.id}">Afficher les ${items.length - COL_MAX} autres</button>`}</div></section>`;

@@ -185,7 +185,9 @@ export async function moveCard(key, stage) {
   const c = contactById(st0, contactId); if (!c) return;
   const op0 = isContact ? null : C.oppById(st0, key);
   if (op0 && op0.stage === stage) return;
-  if (!op0 && stage === 'identifie') return;
+  const client = !op0 && C.isClient(st0, c);
+  if (!op0 && stage === (client ? 'signe' : 'identifie')) return;
+  if (client && !OPEN_STAGES.includes(stage)) { toast('Ce client a un contrat : pour annuler, changez le statut de son contrat dans Clients.', 'error', 6000); return; }
   if (op0 && op0.contractId && op0.status === 'gagnee' && !OPEN_STAGES.includes(stage)) { toast('Cette affaire est liée à un contrat : modifiez le contrat (statut annulé) plutôt que l\'étape.', 'error', 6000); return; }
   let targetId = null; let created = false;
   await store.update(st => {
@@ -255,11 +257,49 @@ export async function changeContractStatus(id, status) {
 // Compatibilité : déplacement à partir d'un contact (son affaire principale)
 export async function moveStage(contactId, stage) { const o = C.mainOpp(S(), contactId); return moveCard(o && o.status === 'ouverte' ? o.id : (o ? o.id : 'c:' + contactId), stage); }
 
+// Après une signature : la vente est peut-être déjà saisie chez les clients. Sinon, il reste à indiquer montant et paiements.
 async function offerContract(contactId, opportunityId = null) {
   const o = opportunityId && C.oppById(S(), opportunityId);
   if (o && o.contractId) return;
-  const go = await confirmDialog({ title: 'Félicitations pour cette signature', text: 'Créer maintenant le contrat ? Les informations de l\'affaire sont reprises automatiquement (aucune ressaisie). Le contrat alimente le chiffre d\'affaires signé, l\'échéancier et le prévisionnel de trésorerie.', confirmLabel: 'Créer le contrat' });
-  if (go) await editContract(null, { contactId, opportunityId });
+  const name = contactName(contactById(S(), contactId));
+  const found = o ? C.matchingContracts(S(), contactId) : [];
+  if (found.length) {
+    const label = k => `${contactName(contactById(S(), k.contactId))} · ${(offerById(S(), k.offerId) || {}).name || 'Offre'} · ${eur(k.amountHT)} HT · signé le ${frDate(k.signDate)}`;
+    const choice = await modal({
+      title: `${name} : vente déjà enregistrée ?`,
+      body: `<p class="confirm-text">Vos clients contiennent déjà ${found.length > 1 ? 'ces ventes' : 'cette vente'}. Est-ce la même ?</p>${found.length > 1 ? fields([{ name: 'k', label: 'Vente concernée', type: 'select', empty: false, full: true, options: found.map(k => ({ value: k.id, label: label(k) })), value: found[0].id }]) : `<p class="note"><strong>${esc(label(found[0]))}</strong></p>`}<p class="small muted">Si c'est la même, il n'y a rien à ressaisir et votre chiffre d'affaires ne change pas.</p>`,
+      actions: [
+        { label: 'Plus tard', value: null },
+        { label: 'Non, c\'est une nouvelle vente', value: 'new' },
+        { label: 'Oui, c\'est la même', kind: 'primary', icon: 'check', onClick: (close, root) => { const sel = root.querySelector('[name=k]'); close({ id: sel ? sel.value : found[0].id }); } },
+      ],
+    });
+    if (choice && choice.id) { await linkToContract(opportunityId, choice.id); toast(`${name} : c'est relié à la vente déjà enregistrée.`, 'success'); return; }
+    if (choice !== 'new') return;
+  } else {
+    const go = await modal({
+      title: 'Félicitations pour cette signature',
+      body: `<p class="confirm-text"><strong>${esc(name)}</strong> est maintenant « Signé ». Pour que cette vente compte dans votre chiffre d'affaires, indiquez son montant et ses dates de paiement.</p><p class="small muted">Aucun document n'est créé ni envoyé au client.</p>`,
+      actions: [{ label: 'Plus tard', value: false }, { label: 'Indiquer le montant et les paiements', kind: 'primary', value: true }],
+    });
+    if (!go) return;
+  }
+  await editContract(null, { contactId, opportunityId });
+}
+// Relie une affaire signée à un contrat déjà saisi, sans compter la vente deux fois
+async function linkToContract(oppId, contractId) {
+  await store.update(st => {
+    const o = st.opportunities.find(x => x.id === oppId); const k = st.contracts.find(x => x.id === contractId);
+    const main = k.opportunityId && k.opportunityId !== o.id ? st.opportunities.find(x => x.id === k.opportunityId && !x.deletedAt) : null;
+    o.updatedAt = now(); o.closedDate = k.signDate || o.closedDate;
+    if (!main) { Object.assign(o, { contractId: k.id, amount: k.amountHT, offerId: k.offerId || o.offerId }); k.opportunityId = o.id; return; }
+    if (main.contactId !== o.contactId) { Object.assign(o, { contractId: k.id, sameSaleAs: main.id }); return; }
+    // Même client, même vente : une seule affaire est gardée, avec les dates les plus anciennes de son parcours
+    main.stageDates = main.stageDates || {};
+    for (const [x, d] of Object.entries(o.stageDates || {})) if (x !== 'signe' && x !== 'non_signe' && d && (!main.stageDates[x] || d < main.stageDates[x])) main.stageDates[x] = d;
+    if (o.openedDate && (!main.openedDate || o.openedDate < main.openedDate)) main.openedDate = o.openedDate;
+    main.notes = [main.notes, o.notes].filter(Boolean).join('\n'); main.updatedAt = now(); o.deletedAt = now();
+  });
 }
 
 export async function logExchange(contactId, preset = {}) {

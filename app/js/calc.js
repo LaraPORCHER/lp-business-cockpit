@@ -2,7 +2,7 @@
 // Module pur (sans DOM), couvert par les tests automatisés.
 // Version 2.0 : opportunités séparées des contacts, prévisionnel daté (échéancier probable de chaque opportunité),
 // conversions par cohorte, calculateur par activité, paiements partiels, contrats suspendus, règle de couverture unique.
-import { round2, sum, ttc, tvaOfTtc, today, addDays, addMonths, diffDays, monthKey, monthStart, monthEnd, addMonthKey, inRange, weekStart, parseIso } from './util.js';
+import { normalize, round2, sum, ttc, tvaOfTtc, today, addDays, addMonths, diffDays, monthKey, monthStart, monthEnd, addMonthKey, inRange, weekStart, parseIso } from './util.js';
 import { OPEN_STAGES, FUNNEL, STAGE_IDS, stageLabel, MOVEMENT_KINDS, ACTIVITY_IDS, SAMPLE_LEVELS, installmentPayments, syncInstallment } from './schema.js';
 
 export const live = arr => (arr || []).filter(x => !x.deletedAt);
@@ -45,6 +45,7 @@ export function setStage(opp, stage, date = today()) {
 }
 export function oppOffer(state, o) { return o && o.offerId ? offerById(state, o.offerId) : null; }
 export function oppAmount(state, o) {
+  if (o.sameSaleAs) return 0;
   if (filled(o.amount)) return Number(o.amount) || 0;
   const of = oppOffer(state, o);
   return of && of.priceHT ? Number(of.priceHT) : 0;
@@ -64,9 +65,20 @@ export function oppSource(state, o) { return o.source || (contactById(state, o.c
 // Contacts ayant au moins une affaire ou un contrat (calculé une fois par appel de haut niveau)
 export function engagedSet(state) { return new Set([...liveOpps(state).map(o => o.contactId), ...liveContracts(state).map(k => k.contactId)]); }
 export function isProspect(state, c, engaged = null) { return !(engaged || engagedSet(state)).has(c.id); }
+// Affaire rattachée au contrat d'une autre fiche (même entreprise) : une seule vente, donc comptée une seule fois
+export const countable = o => !o.sameSaleAs;
+// Contrats déjà saisis qui pourraient correspondre à une affaire signée : même contact d'abord, puis même entreprise ou même domaine d'email
+const MAIL_PERSO = /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|orange|wanadoo|free|sfr|neuf|laposte|bbox|numericable|gmx|aol|proton|protonmail|pm)\./;
+export function matchingContracts(state, contactId) {
+  const me = contactById(state, contactId); if (!me) return [];
+  const co = c => normalize(c && c.company); const dom = c => { const d = String((c && c.email) || '').toLowerCase().split('@')[1] || ''; return MAIL_PERSO.test(d) ? '' : d; };
+  const near = k => { const c = contactById(state, k.contactId); return (co(me).length > 2 && co(c) === co(me)) || (dom(me) && dom(c) === dom(me)); };
+  const ks = liveContracts(state).filter(k => k.status !== 'annule').sort((a, b) => String(b.signDate || '').localeCompare(String(a.signDate || '')));
+  return [...ks.filter(k => k.contactId === contactId), ...ks.filter(k => k.contactId !== contactId && near(k))];
+}
 export function isClient(state, c) { return liveContracts(state).some(k => k.contactId === c.id && k.status !== 'annule'); }
-// Étape affichée pour un contact : celle de son affaire en cours, sinon de sa dernière affaire, sinon « Contact identifié »
-export function contactStage(state, c) { const o = mainOpp(state, c.id); return o ? o.stage : 'identifie'; }
+// Étape affichée pour un contact : celle de son affaire en cours, sinon de sa dernière affaire, sinon « Signé » s'il a un contrat, sinon « Contact identifié »
+export function contactStage(state, c) { const o = mainOpp(state, c.id); return o ? o.stage : (isClient(state, c) ? 'signe' : 'identifie'); }
 
 export function lastExchange(c) {
   const dates = (c.history || []).map(h => h.date).filter(Boolean);
@@ -289,7 +301,7 @@ export function cycleDays(state, activity = null, ref = today()) {
 }
 export function observedCycle(state, activity = null, ref = today()) {
   const from = addDays(ref, -365);
-  const won = liveOpps(state).filter(o => o.status === 'gagnee' && o.kind !== 'renouvellement' && inRange(o.closedDate, from, ref) && o.openedDate && (!activity || oppActivity(state, o) === activity));
+  const won = liveOpps(state).filter(countable).filter(o => o.status === 'gagnee' && o.kind !== 'renouvellement' && inRange(o.closedDate, from, ref) && o.openedDate && (!activity || oppActivity(state, o) === activity));
   const d = won.map(o => diffDays(o.openedDate, o.closedDate)).filter(x => x !== null && x >= 0);
   return { n: d.length, days: d.length ? Math.round(sum(d) / d.length) : null };
 }
@@ -440,7 +452,7 @@ export function funnel(state, from, to, { activity = null } = {}) {
   const inbound = cs.filter(c => c.direction === 'entrant' && within(c.firstContactDate)).length;
   let outreach = 0, replies = 0;
   for (const [d, v] of Object.entries(state.activity || {})) if (within(d)) { outreach += Number(v.outreach) || 0; replies += Number(v.replies) || 0; }
-  const opps = liveOpps(state).filter(o => !activity || oppActivity(state, o) === activity);
+  const opps = liveOpps(state).filter(countable).filter(o => !activity || oppActivity(state, o) === activity);
   const reached = s => opps.filter(o => o.stageDates && within(o.stageDates[s])).length;
   const meetingsBooked = reached('rdv_planifie'), meetingsHeld = reached('rdv_realise'), proposals = reached('proposition');
   const signed = opps.filter(o => o.status === 'gagnee' && within(o.closedDate)).length;
@@ -462,7 +474,7 @@ export function reachedIndex(o) {
 }
 export function cohortConversion(state, { from, to, activity = null, offerId = null, source = null, includeRenewals = false } = {}) {
   const kindOk = o => includeRenewals || o.kind !== 'renouvellement';
-  const opps = liveOpps(state).filter(o => kindOk(o) && inRange(o.openedDate, from, to)
+  const opps = liveOpps(state).filter(countable).filter(o => kindOk(o) && inRange(o.openedDate, from, to)
     && (!activity || oppActivity(state, o) === activity) && (!offerId || o.offerId === offerId) && (!source || oppSource(state, o) === source));
   const at = k => opps.filter(o => reachedIndex(o) >= k).length;
   const booked = at(0), held = at(1), proposals = at(2), signed = at(3);

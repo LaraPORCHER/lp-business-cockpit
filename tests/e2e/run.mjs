@@ -128,7 +128,7 @@ await check('CRM : déplacement par le menu de la carte (alternative au glisser-
 
 await check('Signature : le contact devient client sans ressaisie (contrat prérempli, échéancier généré)', async () => {
   await page.selectOption('.kcol[data-stage=reflexion] .kcard select', 'signe');
-  await page.waitForSelector('.modal h2'); await modalBtn('Créer le contrat').click();
+  await page.waitForSelector('.modal h2'); await modalBtn('Indiquer le montant et les paiements').click();
   await page.waitForSelector('.modal [name=offerId]');
   await page.selectOption('.modal [name=offerId]', { label: 'Accompagnement individuel 6 mois' }, { timeout: 5000 }); await page.waitForTimeout(100);
   assert((await page.inputValue('.modal [name=amountHT]')) === '4500', 'montant non prérempli');

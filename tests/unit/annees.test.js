@@ -21,3 +21,13 @@ test('tri : nombres, accents, valeurs vides toujours en bas', () => {
   assert.deepEqual(sortRows([10, 9, null, 100], x => x, -1), [100, 10, 9, null]);
   assert.deepEqual(sortRows(['Zoé', '', 'Émile', 'Fanny'], x => x), ['Émile', 'Fanny', 'Zoé', '']);
 });
+test('client avec contrat sans affaire : « Signé » ; rapprochement par contact, entreprise et domaine, sans confondre les messageries', () => {
+  const s = buildDemoState(REF);
+  const alice = s.contacts.find(c => c.firstName === 'Alice'), zoe = s.contacts.find(c => c.firstName === 'Zoé'), victor = s.contacts.find(c => c.firstName === 'Victor');
+  assert.equal(C.oppsOf(s, alice.id).length, 0); assert.equal(C.contactStage(s, alice), 'signe');
+  s.contacts.filter(c => c !== alice).forEach((c, i) => { c.email = `x${i}@gmail.com`; });
+  assert.deepEqual(C.matchingContracts(s, zoe.id).map(k => k.contactId), [victor.id]);
+  zoe.company = 'Autre'; assert.equal(C.matchingContracts(s, zoe.id).length, 0);
+  zoe.email = 'zoe@cabinet.test'; victor.email = 'v@cabinet.test'; assert.equal(C.matchingContracts(s, zoe.id).length, 1);
+  s.contracts.find(k => k.contactId === alice.id).status = 'annule'; assert.equal(C.contactStage(s, alice), 'identifie');
+});
