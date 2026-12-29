@@ -3,7 +3,7 @@
 // Version 2.0 : opportunités séparées des contacts, prévisionnel daté (échéancier probable de chaque opportunité),
 // conversions par cohorte, calculateur par activité, paiements partiels, contrats suspendus, règle de couverture unique.
 import { normalize, round2, sum, ttc, tvaOfTtc, today, addDays, addMonths, diffDays, monthKey, monthStart, monthEnd, addMonthKey, inRange, weekStart, parseIso } from './util.js';
-import { OPEN_STAGES, FUNNEL, STAGE_IDS, stageLabel, MOVEMENT_KINDS, ACTIVITY_IDS, SAMPLE_LEVELS, installmentPayments, syncInstallment } from './schema.js';
+import { OPEN_STAGES, FUNNEL, EARLY_STEPS, columnOf, STAGE_IDS, stageLabel, MOVEMENT_KINDS, ACTIVITY_IDS, SAMPLE_LEVELS, installmentPayments, syncInstallment } from './schema.js';
 
 export const live = arr => (arr || []).filter(x => !x.deletedAt);
 export const offerById = (state, id) => state.settings.offers.find(o => o.id === id) || null;
@@ -42,6 +42,22 @@ export function setStage(opp, stage, date = today()) {
   else if (stage === 'non_signe') { opp.status = 'perdue'; opp.closedDate = date; }
   else { opp.status = 'ouverte'; opp.closedDate = null; }
   return opp;
+}
+// Cases « premiers pas » d'une affaire. Une case au-delà de l'étape actuelle (affaire revenue en arrière) n'est pas affichée cochée.
+export function stepsOf(o) {
+  const early = o && columnOf(o.stage) === 'identifie'; const at = o ? STAGE_IDS.indexOf(o.stage) : -1; const out = {};
+  for (const { id } of EARLY_STEPS) out[id] = !!o && (o.stage === id || (!!(o.stageDates || {})[id] && (!early || STAGE_IDS.indexOf(id) <= at)));
+  return out;
+}
+export function furthestStep(steps) { return EARLY_STEPS.map(x => x.id).filter(id => steps[id]).pop() || 'identifie'; }
+export function applySteps(o, steps, date = today()) {
+  const early = columnOf(o.stage) === 'identifie'; o.stageDates = o.stageDates || {};
+  for (const { id } of EARLY_STEPS) {
+    if (steps[id]) { if (!o.stageDates[id]) o.stageDates[id] = date; }
+    else if (early || id !== 'rdv_planifie') delete o.stageDates[id]; // après un RDV réalisé, le RDV a forcément été planifié
+  }
+  if (early) { const st = furthestStep(steps); if (st !== o.stage) setStage(o, st, date); }
+  return o;
 }
 export function oppOffer(state, o) { return o && o.offerId ? offerById(state, o.offerId) : null; }
 export function oppAmount(state, o) {

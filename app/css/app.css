@@ -490,3 +490,13 @@ input[type=text], input[type=email], input[type=tel], input[type=date], input[ty
 .pill-select:hover { box-shadow: 0 0 0 1px currentColor; }
 .pill-select select { width: auto; height: auto; min-height: 0; min-width: 0; field-sizing: content; appearance: none; border: 0; border-radius: 99px; background: none; box-shadow: none; color: inherit; font: inherit; padding: 0 2px; cursor: pointer; }
 .pill-select select option { color: var(--ink); background: #fff; }
+
+/* Premiers pas à cocher (relation, intérêt, rendez-vous) */
+.steps-btn { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: 600 11.5px var(--font); color: var(--muted); cursor: pointer; }
+.steps-btn:hover { border-color: var(--blue); } .steps-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.steps-btn span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; } .steps-btn .on { color: var(--blue); }
+.steps-btn i { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid #C5CCDC; border-radius: 4px; font-style: normal; font-size: 10px; line-height: 1; } .steps-btn .on i { background: var(--blue); border-color: var(--blue); color: #fff; }
+.table .steps-btn { width: auto; border: 0; background: transparent; padding: 4px 2px; margin-top: 2px; flex-wrap: nowrap; }
+.step-checks { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; padding: 14px 16px; border-radius: 14px; background: var(--blue-50); } .step-title { font-weight: 600; font-size: 13px; color: var(--ink-2); }
+.table:has(.th-sort) td { padding-left: 7px; padding-right: 7px; } .table th:has(.th-sort) { padding-left: 7px; padding-right: 4px; }
+.kcard .steps-btn { gap: 6px; padding: 6px; font-size: 11px; justify-content: space-between; }

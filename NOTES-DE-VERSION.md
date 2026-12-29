@@ -5,6 +5,7 @@
 - **Tri par colonne** dans la liste du CRM et dans Clients. Trié par étape, le CRM regroupe les affaires avec un sous-total, les signés en premier.
 - **Étape et statut modifiables dans les listes.** Précision demandée avant de modifier une affaire close ou d'annuler un contrat.
 - **Clients dans le CRM** : un contact qui a déjà un contrat apparaît dans « Signé », avec son montant, et non plus dans « Contact identifié ».
+- **Pipeline allégé** : « Relation initiée », « Intérêt exprimé » et « Rendez-vous planifié » deviennent des cases à cocher sur chaque contact, dans la colonne « Contact identifié ». Aucune donnée n'est perdue, les taux et les rendez-vous restent suivis.
 - **Signature** : si la vente existe déjà (même contact, même entreprise ou même domaine d'email), le cockpit propose de la relier au lieu de demander un nouveau contrat. Vocabulaire simplifié.
 
 ## 2.0.0 (lot A)

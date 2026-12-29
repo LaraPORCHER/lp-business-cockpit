@@ -31,3 +31,19 @@ test('client avec contrat sans affaire : « Signé » ; rapprochement par contac
   zoe.email = 'zoe@cabinet.test'; victor.email = 'v@cabinet.test'; assert.equal(C.matchingContracts(s, zoe.id).length, 1);
   s.contracts.find(k => k.contactId === alice.id).status = 'annule'; assert.equal(C.contactStage(s, alice), 'identifie');
 });
+test('premiers pas : cases indépendantes, étape déduite, retour arrière et suivi des RDV conservés', () => {
+  const o = C.setStage({ status: 'ouverte' }, 'identifie', '2026-01-01');
+  C.applySteps(o, { interet: true }, '2026-01-02'); assert.equal(o.stage, 'interet'); assert.deepEqual(C.stepsOf(o), { relation: false, interet: true, rdv_planifie: false });
+  C.applySteps(o, { interet: true, rdv_planifie: true }, '2026-01-03'); assert.equal(o.stage, 'rdv_planifie'); assert.equal(o.stageDates.interet, '2026-01-02'); assert.equal(C.reachedIndex(o), 0);
+  C.applySteps(o, { interet: true }, '2026-01-04'); assert.equal(o.stage, 'interet'); assert.equal(o.stageDates.rdv_planifie, undefined); assert.equal(C.reachedIndex(o), -1);
+  C.setStage(o, 'proposition', '2026-01-05'); C.applySteps(o, { interet: true }, '2026-01-05');
+  assert.equal(o.stage, 'proposition'); assert.ok(o.stageDates.rdv_planifie); assert.equal(C.furthestStep(C.stepsOf(o)), 'rdv_planifie');
+  // Fiche enregistrée par l'ancienne version : étape conservée et case cochée
+  assert.equal(C.stepsOf({ stage: 'relation', stageDates: {} }).relation, true);
+});
+test('pipeline allégé : aucun contact ne disparaît, chaque étape a sa colonne', async () => {
+  const { pipelineItems } = await import('../../app/js/views/crm.js'); const { COLUMNS, STAGES, columnOf } = await import('../../app/js/schema.js');
+  const s = buildDemoState(REF); const ids = COLUMNS.map(c => c.id); const items = pipelineItems(s);
+  assert.ok(STAGES.every(x => ids.includes(columnOf(x.id)))); assert.ok(items.every(i => ids.includes(columnOf(i.stage))));
+  assert.deepEqual(new Set(items.map(i => i.c.id)), new Set(C.live(s.contacts).map(c => c.id)));
+});

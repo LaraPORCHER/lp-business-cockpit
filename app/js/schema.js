@@ -23,6 +23,12 @@ export const STAGES = [
 const LEGACY_STAGES = { reactiver: 'À réactiver ultérieurement' };
 export const STAGE_IDS = STAGES.map(s => s.id);
 export const OPEN_STAGES = STAGES.filter(s => s.open).map(s => s.id);
+// Premiers pas : des cases à cocher sur chaque contact, sans colonne propre. L'étape enregistrée reste la plus avancée des cases cochées,
+// donc les probabilités, les taux et les rendez-vous continuent de fonctionner, et les anciennes fiches se lisent sans conversion.
+export const EARLY_STEPS = [{ id: 'relation', label: 'Relation initiée', short: 'Relation' }, { id: 'interet', label: 'Intérêt exprimé', short: 'Intérêt' }, { id: 'rdv_planifie', label: 'Rendez-vous planifié', short: 'RDV' }];
+const EARLY_IDS = EARLY_STEPS.map(x => x.id);
+export const columnOf = stage => (EARLY_IDS.includes(stage) ? 'identifie' : stage);
+export const COLUMNS = STAGES.filter(s => !EARLY_IDS.includes(s.id));
 // Étapes de l'entonnoir (atteintes dans l'ordre)
 export const FUNNEL = ['rdv_planifie', 'rdv_realise', 'proposition', 'signe'];
 export const stageLabel = id => (STAGES.find(s => s.id === id) || {}).label || LEGACY_STAGES[id] || id;

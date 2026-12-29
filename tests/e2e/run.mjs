@@ -93,10 +93,10 @@ await check('CRM : création d\'un contact avec contrôle des champs obligatoire
   assert((await toastText()).includes('corriger'), 'contact vide accepté');
   await fill('firstName', 'Alice'); await fill('lastName', 'Testeuse'); await fill('company', 'Société Test');
   await page.selectOption('.modal [name=source]', 'Recommandations'); await page.selectOption('.modal [name=direction]', 'entrant');
-  await page.selectOption('.modal [name=o_stage]', 'rdv_planifie'); await fill('nextAction', 'RDV découverte');
+  await page.check('.modal [name=o_st_rdv_planifie]'); await fill('nextAction', 'RDV découverte');
   await page.locator('.modal [name=nextActionDate]').fill(new Date().toISOString().slice(0, 10));
   await modalBtn('Enregistrer').click(); await page.waitForTimeout(300);
-  assert(await page.locator('.kcol[data-stage=rdv_planifie] .kcard').count() === 1, 'carte absente du Kanban');
+  assert(await page.locator('.kcol[data-stage=identifie] .kcard .steps-btn .on').count() === 1, 'case RDV non cochée sur la carte');
 });
 
 await check('CRM : détection de doublon à la saisie', async () => {
@@ -111,7 +111,7 @@ await check('CRM : glisser-déposer d\'une carte vers « Proposition transmise �
   // Chrome sans affichage ne sait pas produire un vrai geste de souris « glisser » : on envoie les mêmes événements
   // (dragstart, dragover, drop) que le navigateur, ce qui teste toute la logique de l'application.
   const dt = await page.evaluateHandle(() => new DataTransfer());
-  await page.dispatchEvent('.kcol[data-stage=rdv_planifie] .kcard', 'dragstart', { dataTransfer: dt });
+  await page.dispatchEvent('.kcol[data-stage=identifie] .kcard:has(.steps-btn .on)', 'dragstart', { dataTransfer: dt });
   await page.dispatchEvent('.kcol[data-stage=proposition] .kcol-body', 'dragover', { dataTransfer: dt });
   await page.dispatchEvent('.kcol[data-stage=proposition] .kcol-body', 'drop', { dataTransfer: dt });
   await page.waitForTimeout(400);
