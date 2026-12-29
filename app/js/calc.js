@@ -350,8 +350,8 @@ export function yearSummary(state, { year = state.settings.year, activity = null
     deferredHT, pipelineDeferredWeighted: later.weighted,
   };
 }
-export function yearProgress(state, ref = today()) {
-  const y = Number(state.settings.year);
+export function yearProgress(state, ref = today(), year = null) {
+  const y = Number(year || state.settings.year);
   const ys = yearSummary(state, { year: y, ref });
   const start = parseIso(`${y}-01-01`), end = parseIso(`${y}-12-31`), r = parseIso(ref);
   const elapsed = r < start ? 0 : r > end ? 1 : (diffDays(`${y}-01-01`, ref) + 1) / (diffDays(`${y}-01-01`, `${y}-12-31`) + 1);
@@ -748,6 +748,22 @@ export function monthlySeries(state, year, activity = null) {
     const f = finance(state, monthStart(key), monthEnd(key), { activity });
     out.push({ key, objective: monthlyObjective(state, key, activity), secured: f.securedHT, collectedHT: f.collectedHT, signedHT: f.signedHT });
   }
+  return out;
+}
+// ---------- Consultation par année (sans toucher à l'exercice piloté) ----------
+// Années proposées : celles qui portent un contrat ou une échéance, plus l'exercice piloté et l'année en cours
+export function yearsWithData(state, ref = today()) {
+  const ys = new Set([Number(state.settings.year), Number(ref.slice(0, 4))]);
+  for (const k of liveContracts(state)) for (const d of [k.signDate, ...(k.installments || []).map(i => i.dueDate)]) if (d) ys.add(Number(d.slice(0, 4)));
+  return [...ys].filter(y => y >= 2000 && y <= 2100).sort((a, b) => a - b);
+}
+// Année lue dans l'adresse (#/...?annee=2026) : nulle si absente ou inconnue
+export function pickYear(state, value, ref = today()) { const y = Number(value); return yearsWithData(state, ref).includes(y) ? y : null; }
+// Contrats qui concernent une année : signés, échus ou actifs dans l'année. Renvoie Map(id du contrat -> CA HT sécurisé de l'année)
+export function contractsOfYear(state, year) {
+  const from = `${year}-01-01`, to = `${year}-12-31`; const out = new Map();
+  for (const k of liveContracts(state)) if (inRange(k.signDate, from, to) || isActiveBetween(k, from, to)) out.set(k.id, 0);
+  for (const i of allInstallments(state, { includeExcluded: true })) if (inRange(i.dueDate, from, to)) out.set(i.contract.id, round2((out.get(i.contract.id) || 0) + securedHTOf(i)));
   return out;
 }
 export function revenueByOffer(state, year) {

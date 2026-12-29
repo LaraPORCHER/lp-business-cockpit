@@ -1,5 +1,10 @@
 # Notes de version
 
+## 2.0.1
+- **Année consultée** : sélecteur en haut du tableau de bord (bilan de l'année choisie) et de la page Clients (contrats signés, actifs ou facturés dans l'année, terminés compris, avec le CA de l'année). L'exercice piloté et les objectifs ne changent pas.
+- **Tri par colonne** dans la liste du CRM et dans Clients. Trié par étape, le CRM regroupe les affaires avec un sous-total, les signés en premier.
+- **Étape et statut modifiables dans les listes.** Précision demandée avant de modifier une affaire close ou d'annuler un contrat.
+
 ## 2.0.0 (lot A)
 
 ### Vos données

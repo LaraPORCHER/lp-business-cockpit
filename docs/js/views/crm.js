@@ -2,13 +2,25 @@
 // Une carte = une affaire (opportunité). Un contact sans affaire apparaît dans « Contact identifié ».
 import * as C from '../calc.js';
 import { STAGES, OPEN_STAGES, stageLabel, ACTIVITIES, activityLabel, oppKindLabel, relationLabel } from '../schema.js';
-import { kpi, section, badge } from '../ui.js';
+import { kpi, section, badge, sortTh, nextSort, sortRows } from '../ui.js';
 import { eur, esc, frDate, normalize, addDays, weekStart, nb } from '../util.js';
 import { icon } from '../icons.js';
-import { moveCard } from '../forms.js';
-import { stageChip, stagePill, sourceTag, avatar } from '../pictos.js';
+import { moveCard, changeStage } from '../forms.js';
+import { stageChip, stageSelect, sourceTag, avatar } from '../pictos.js';
 
-const F = { q: '', offer: '', source: '', stage: '', activity: '', relance: '', view: 'kanban', showClosed: false, expanded: new Set(), listMax: 200 };
+const F = { q: '', offer: '', source: '', stage: '', activity: '', relance: '', view: 'kanban', showClosed: false, expanded: new Set(), listMax: 200, sort: { key: 'relance', dir: 1 } };
+// Tri par étape : les signés d'abord, puis les affaires de la plus avancée à la moins avancée, les non signés en dernier
+const STAGE_ORDER = ['signe', ...OPEN_STAGES.slice().reverse(), 'non_signe'];
+const SORTS = {
+  contact: { v: (s, it) => C.contactName(it.c) },
+  affaire: { v: (s, it) => (it.o ? `${oppKindLabel(it.o.kind)} ${activityLabel(C.oppActivity(s, it.o), true)}` : '') },
+  source: { v: (s, it) => (it.o ? C.oppSource(s, it.o) : it.c.source) },
+  etape: { v: (s, it) => STAGE_ORDER.indexOf(it.stage) },
+  montant: { v: (s, it) => (it.o ? C.oppAmount(s, it.o) : null), dir: -1 },
+  proba: { v: (s, it) => (it.o ? C.oppProba(s, it.o) : null), dir: -1 },
+  action: { v: (s, it) => it.c.nextAction },
+  relance: { v: (s, it) => it.c.nextActionDate },
+};
 // Au-delà de ce nombre, une colonne n'affiche que les cartes les plus urgentes (bouton pour tout afficher) : l'écran reste fluide
 const COL_MAX = 40;
 
@@ -88,8 +100,11 @@ export default {
     let body;
     if (!C.live(s.contacts).length) body = `<div class="empty big">${icon('users', 28)}<p>Aucun contact pour l'instant.</p><button class="btn btn-primary" data-new="contact">${icon('user-plus', 16)}Ajouter mon premier contact</button><p class="small muted">Vous pouvez aussi <a href="#/parametres?vue=import">importer un fichier CSV</a>.</p></div>`;
     else if (F.view === 'liste') {
-      body = `<div class="card table-wrap"><table class="table"><thead><tr><th>Contact</th><th>Affaire</th><th>Source</th><th>Étape</th><th class="num">Montant</th><th class="num">Proba.</th><th>Prochaine action</th><th>Relance</th><th></th></tr></thead><tbody>
-      ${list.sort((a, b) => (a.c.nextActionDate || '9999').localeCompare(b.c.nextActionDate || '9999')).slice(0, F.listMax).map(({ c, o, stage }) => `<tr><td><div class="who">${avatar(c)}<div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<div class="small muted">${esc(c.company)}</div>` : ''}</div></div>${c.direction === 'entrant' ? ' ' + badge('Entrant', 'gold') : ''}${c.relationStatus ? ' ' + badge(relationLabel(c.relationStatus)) : ''}</td><td>${o ? `${esc(oppKindLabel(o.kind))}<div class="small muted">${esc(activityLabel(C.oppActivity(s, o), true))}</div>` : '<span class="muted">Aucune</span>'}</td><td>${sourceTag(o ? C.oppSource(s, o) : c.source)}</td><td>${stagePill(stage, stageLabel(stage))}</td><td class="num">${o ? eur(C.oppAmount(s, o)) : '–'}</td><td class="num">${o ? C.oppProba(s, o) + ' %' : '–'}</td><td>${esc(c.nextAction)}</td><td><span class="date ${c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(stage) ? 'late' : ''}">${frDate(c.nextActionDate)}</span></td><td class="actions"><button class="icon-btn" data-log="${c.id}" title="Échange">${icon('message', 15)}</button>${o ? `<button class="icon-btn" data-edit-opp="${o.id}" title="Modifier l'affaire">${icon('target', 15)}</button>` : ''}<button class="icon-btn" data-edit-contact="${c.id}" title="Modifier le contact">${icon('edit', 15)}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucun contact ne correspond aux filtres.</td></tr>'}
+      const sorted = sortRows(list, it => SORTS[F.sort.key].v(s, it), F.sort.dir, it => C.contactName(it.c)).slice(0, F.listMax);
+      // Trié par étape : un intertitre par groupe, avec le nombre et le montant total
+      const groupRow = (stage, prev) => { if (F.sort.key !== 'etape' || stage === prev) return ''; const g = list.filter(it => it.stage === stage); const tot = g.reduce((a, it) => a + (it.o ? C.oppAmount(s, it.o) : 0), 0); return `<tr class="grp-row"><td colspan="9">${esc(stageLabel(stage))} <span class="kcount">${g.length}</span>${tot ? ` <b>${eur(tot)}</b>` : ''}</td></tr>`; };
+      body = `<div class="card table-wrap"><table class="table"><thead><tr>${sortTh('Contact', 'contact', F.sort)}${sortTh('Affaire', 'affaire', F.sort)}${sortTh('Source', 'source', F.sort)}${sortTh('Étape', 'etape', F.sort)}${sortTh('Montant', 'montant', F.sort, 'num')}${sortTh('Proba.', 'proba', F.sort, 'num')}${sortTh('Prochaine action', 'action', F.sort)}${sortTh('Relance', 'relance', F.sort)}<th></th></tr></thead><tbody>
+      ${sorted.map(({ c, o, stage, key }, i) => `${groupRow(stage, i && sorted[i - 1].stage)}<tr><td><div class="who">${avatar(c)}<div><a href="#" data-view-contact="${c.id}"><strong>${esc(C.contactName(c))}</strong></a>${c.company ? `<div class="small muted">${esc(c.company)}</div>` : ''}</div></div>${c.direction === 'entrant' ? ' ' + badge('Entrant', 'gold') : ''}${c.relationStatus ? ' ' + badge(relationLabel(c.relationStatus)) : ''}</td><td>${o ? `${esc(oppKindLabel(o.kind))}<div class="small muted">${esc(activityLabel(C.oppActivity(s, o), true))}</div>` : '<span class="muted">Aucune</span>'}</td><td>${sourceTag(o ? C.oppSource(s, o) : c.source)}</td><td>${stageSelect(stage, STAGES, `data-stage-of="${esc(key)}" aria-label="Étape de ${esc(C.contactName(c))}"`)}</td><td class="num">${o ? eur(C.oppAmount(s, o)) : '–'}</td><td class="num">${o ? C.oppProba(s, o) + ' %' : '–'}</td><td>${esc(c.nextAction)}</td><td><span class="date ${c.nextActionDate && c.nextActionDate < ref && OPEN_STAGES.includes(stage) ? 'late' : ''}">${frDate(c.nextActionDate)}</span></td><td class="actions"><button class="icon-btn" data-log="${c.id}" title="Échange">${icon('message', 15)}</button>${o ? `<button class="icon-btn" data-edit-opp="${o.id}" title="Modifier l'affaire">${icon('target', 15)}</button>` : ''}<button class="icon-btn" data-edit-contact="${c.id}" title="Modifier le contact">${icon('edit', 15)}</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">Aucun contact ne correspond aux filtres.</td></tr>'}
       </tbody></table>${list.length > F.listMax ? `<div class="row-end"><button class="btn btn-sm" data-list-more>Afficher ${Math.min(200, list.length - F.listMax)} de plus (${list.length - F.listMax} restants)</button></div>` : ''}</div>`;
     } else {
       const stages = F.showClosed ? STAGES : STAGES.filter(x => !['non_signe'].includes(x.id));
@@ -118,7 +133,9 @@ export default {
     on('#crm-reset', 'click', () => { Object.assign(F, { q: '', offer: '', source: '', stage: '', relance: '', activity: '' }); if (location.hash.includes('filtre')) location.hash = '#/crm'; else rr(); });
     on('#crm-closed', 'change', e => { F.showClosed = e.target.checked; rr(); });
     root.querySelectorAll('[data-crm-view]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); F.view = a.dataset.crmView; rr(); }));
-    root.querySelectorAll('[data-move]').forEach(sel => sel.addEventListener('change', () => moveCard(sel.dataset.move, sel.value)));
+    root.querySelectorAll('[data-move]').forEach(sel => sel.addEventListener('change', async () => { await moveCard(sel.dataset.move, sel.value); rr(); }));
+    root.querySelectorAll('[data-stage-of]').forEach(sel => sel.addEventListener('change', async () => { await changeStage(sel.dataset.stageOf, sel.value); rr(); }));
+    root.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => { F.sort = nextSort(F.sort, b.dataset.sort, SORTS[b.dataset.sort].dir || 1); rr(); }));
     root.querySelectorAll('[data-expand]').forEach(b => b.addEventListener('click', () => { F.expanded.add(b.dataset.expand); rr(); }));
     on('[data-list-more]', 'click', () => { F.listMax += 200; rr(); });
     const kb = root.querySelector('#kanban'); if (!kb) return;

@@ -80,7 +80,7 @@ export function buildDemoState(ref = today()) {
 
 // Éléments propres à la version 2 (fictifs) : objectifs par activité, cohortes, renouvellement, paiement partiel, dates prévues
 function enrichV2(st, ref) {
-  const s = st.settings;
+  const s = st.settings; archiveDemo(s);
   Object.assign(s.activityTargets.individuel, { annualCA: 52000 });
   Object.assign(s.activityTargets.entreprises, { annualCA: 21000 });
   Object.assign(s.activityTargets.pepites, { annualCA: 12000 });
@@ -102,12 +102,27 @@ function enrichV2(st, ref) {
     const o = { id: uid('opp'), contactId: client.id, kind: 'renouvellement', offerId: k.offerId, activity: null, source: client.source, stage: 'identifie', status: 'ouverte', amount: null, probability: null, expectedSignDate: addDays(ref, 20), expectedStartDate: addDays(ref, 35), paymentMode: null, installmentsCount: null, stageDates: {}, openedDate: addDays(ref, -10), closedDate: null, lostReason: '', contractId: null, cohortId: null, notes: 'Suite d\'accompagnement (fictif)', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     setStage(o, 'proposition', addDays(ref, -4)); st.opportunities.push(o); k.renewalHandled = true;
   }
+  // Historique fictif : deux anciens clients, pour consulter les années précédentes
+  [['Alice', 'Exemple', 'Atelier Ancien', 'individuel', 620], ['Victor', 'Démo', 'Bureau Passé', 'entreprise', 480]].forEach(([firstName, lastName, company, kind, age]) => {
+    const of = s.offers.find(o => o.kind === kind); if (!of) return;
+    const sign = addDays(ref, -age), start = addDays(sign, 14), at = new Date().toISOString();
+    const inst = buildInstallments({ amountHT: of.priceHT, tvaRate: 20, startDate: start, mode: of.paymentMode, count: of.installments });
+    inst.forEach(x => { x.invoicedAt = x.dueDate; x.payments = [{ id: uid('pay'), date: x.dueDate, amountTTC: ttc(x.amountHT, 20) }]; x.paidAt = x.dueDate; x.paidTTC = ttc(x.amountHT, 20); });
+    const c = { ...JSON.parse(JSON.stringify(st.contacts[0])), id: uid('ct'), firstName, lastName, company, email: `${kind}.ancien@exemple.invalid`, firstContactDate: addDays(sign, -30), nextAction: '', nextActionDate: null, history: [], maturity: '' };
+    const o = { ...JSON.parse(JSON.stringify(st.opportunities[0])), id: uid('opp'), contactId: c.id, kind: 'nouvelle', offerId: of.id, activity: null, source: c.source, amount: of.priceHT, probability: null, stageDates: {}, openedDate: addDays(sign, -30), closedDate: null, cohortId: null, notes: '' };
+    setStage(o, 'signe', sign);
+    const k = { id: uid('ctr'), contactId: c.id, opportunityId: o.id, offerId: of.id, activity: null, cohortId: null, amountHT: of.priceHT, tvaRate: 20, signDate: sign, startDate: start, endDate: addDays(addMonths(start, of.durationMonths || 1), -1), paymentMode: of.paymentMode, installmentsCount: inst.length, sessionsPlanned: of.sessions, sessionsDone: of.sessions || 0, nextSession: null, status: 'en_cours', groupName: '', notes: 'Contrat fictif', installments: inst, createdAt: at };
+    o.contractId = k.id; st.contacts.push(c); st.opportunities.push(o); st.contracts.push(k);
+  });
   // Paiement partiel sur une échéance passée
   const withPaid = st.contracts.find(k => k.installments.filter(i => i.paidAt).length >= 2);
   if (withPaid) { const i = withPaid.installments.filter(x => x.paidAt).pop(); i.payments = [{ id: uid('pay'), date: i.paidAt, amountTTC: Math.round(i.paidTTC / 2) }]; i.paidAt = null; syncInstallment(i, withPaid); }
   return st;
 }
 function C_offer(st, id) { return st.settings.offers.find(o => o.id === id); }
+
+// Objectif fictif de l'année précédente, tel qu'il est archivé au changement d'exercice
+function archiveDemo(s) { const y = Number(s.year) - 1; s.yearArchive = { [y]: { objectives: { ...s.objectives, annualCA: 60000, monthly: null }, activityTargets: {} } }; }
 
 export async function loadDemo(regenerate = false) {
   await store.setMode('demo');

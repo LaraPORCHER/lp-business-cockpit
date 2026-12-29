@@ -3,7 +3,7 @@ import { stagePill, sourceTag } from './pictos.js';
 import { store } from './store.js';
 import { modal, fields, field, readForm, confirmDialog, toast, badge } from './ui.js';
 import { esc, uid, today, addMonths, addDays, eur, frDate, ttc, round2, sum, num } from './util.js';
-import { STAGES, OPEN_STAGES, MATURITY, PAYMENT_MODES, CONTRACT_STATUS, ACTION_CATEGORIES, MOVEMENT_KINDS, stageLabel, ACTIVITIES, activityLabel, OPPORTUNITY_KINDS, oppKindLabel, RELATION_STATUS, relationLabel } from './schema.js';
+import { STAGES, OPEN_STAGES, FUNNEL, MATURITY, PAYMENT_MODES, CONTRACT_STATUS, ACTION_CATEGORIES, MOVEMENT_KINDS, stageLabel, ACTIVITIES, activityLabel, OPPORTUNITY_KINDS, oppKindLabel, RELATION_STATUS, relationLabel } from './schema.js';
 import * as C from './calc.js';
 import { setStage, buildInstallments, offerById, contactById, contactName, lastExchange, installmentTTC, contractStatus } from './calc.js';
 import { icon } from './icons.js';
@@ -202,6 +202,55 @@ export async function moveCard(key, stage) {
   });
   toast(`${contactName(c)} : ${stageLabel(stage)}${created ? ' (opportunité créée)' : ''}`, 'success');
   if (stage === 'signe') await offerContract(contactId, targetId);
+}
+// Changement d'étape depuis la liste. Une affaire déjà close demande une précision, pour ne rien créer par surprise.
+export async function changeStage(key, stage) {
+  const op = key.startsWith('c:') ? null : C.oppById(S(), key);
+  if (!op || op.status === 'ouverte' || op.stage === stage) return moveCard(key, stage);
+  const name = esc(contactName(contactById(S(), op.contactId)));
+  const k = op.contractId && S().contracts.find(x => x.id === op.contractId && !x.deletedAt);
+  if (k && !OPEN_STAGES.includes(stage)) {
+    const go = await confirmDialog({ title: 'Cette affaire a un contrat', text: `Pour annuler la signature de <strong>${name}</strong>, passez le statut de son contrat à « Annulé » : ses échéances non payées sortiront du chiffre d'affaires.`, confirmLabel: 'Ouvrir le contrat' });
+    if (go) await editContract(k.id);
+    return;
+  }
+  const choice = await modal({
+    title: `${contactName(contactById(S(), op.contactId))} : ${stageLabel(stage)}`,
+    body: `<p class="confirm-text">Cette affaire est actuellement « ${esc(stageLabel(op.stage))} ». ${k ? 'Elle est liée à un contrat, elle reste donc signée. Souhaitez-vous ouvrir une nouvelle affaire pour ce client ?' : 'S\'agit-il d\'une correction ou d\'une nouvelle affaire avec ce contact ?'}</p>`,
+    actions: [{ label: 'Annuler', value: null }, ...(OPEN_STAGES.includes(stage) ? [{ label: 'Nouvelle affaire', kind: k ? 'primary' : '', value: 'new' }] : []), ...(k ? [] : [{ label: 'Corriger l\'étape', kind: 'primary', value: 'fix' }])],
+  });
+  if (choice === 'new') return moveCard(key, stage);
+  if (choice !== 'fix') return;
+  await store.update(st => {
+    const o = st.opportunities.find(x => x.id === key); const prev = o.stage;
+    // Une correction efface les étapes franchies par erreur, sinon elles fausseraient les taux de conversion
+    const keep = ['reflexion', 'non_signe'].includes(stage) ? FUNNEL.indexOf('proposition') : FUNNEL.indexOf(stage);
+    if (o.stageDates) FUNNEL.slice(keep + 1).forEach(x => { delete o.stageDates[x]; });
+    if (o.stageDates && stage !== 'non_signe') delete o.stageDates.non_signe;
+    C.setStage(o, stage, today()); o.updatedAt = now();
+    logStage(st.contacts.find(x => x.id === o.contactId), prev, stage, ' (correction)');
+  });
+  toast(`Étape corrigée : ${stageLabel(stage)}.`, 'success');
+  if (stage === 'signe') await offerContract(op.contactId, key);
+}
+
+// Changement de statut d'un contrat depuis la liste des clients
+export async function changeContractStatus(id, status) {
+  const k = S().contracts.find(x => x.id === id); if (!k || contractStatus(k) === status) return;
+  const lab = x => (CONTRACT_STATUS.find(c => c.id === x) || {}).label || x;
+  const eff = contractStatus({ ...k, status });
+  if (eff !== status) {
+    const go = await confirmDialog({ title: `Statut « ${lab(status)} » impossible avec ces dates`, text: `Le contrat va du ${frDate(k.startDate)}${k.endDate ? ` au ${frDate(k.endDate)}` : ''} : le cockpit le considère donc comme « ${esc(lab(eff))} ». Pour changer ce statut, modifiez les dates du contrat.`, confirmLabel: 'Ouvrir le contrat' });
+    if (go) await editContract(id);
+    return;
+  }
+  if (status === 'annule' || status === 'suspendu') {
+    const due = round2(sum((k.installments || []).filter(i => !i.paidAt), i => Number(i.amountHT) || 0));
+    const ok = await confirmDialog({ title: `Passer ce contrat en « ${lab(status)} »`, text: `Contrat de <strong>${esc(contactName(contactById(S(), k.contactId)))}</strong>. ${due ? `Ses échéances non soldées (${eur(due)} HT) ne compteront plus dans votre chiffre d'affaires sécurisé.` : 'Tout est déjà encaissé : le chiffre d\'affaires ne change pas.'} Vous pourrez revenir en arrière.`, confirmLabel: 'Confirmer', danger: status === 'annule' });
+    if (!ok) return;
+  }
+  await store.update(st => { const t = st.contracts.find(x => x.id === id); t.status = status; t.updatedAt = now(); });
+  toast(`Statut du contrat : ${lab(status)}.${['annule', 'termine'].includes(status) ? ' Pour le retrouver, cochez « Afficher les contrats terminés et annulés ».' : ''}`, 'success', 6000);
 }
 // Compatibilité : déplacement à partir d'un contact (son affaire principale)
 export async function moveStage(contactId, stage) { const o = C.mainOpp(S(), contactId); return moveCard(o && o.status === 'ouverte' ? o.id : (o ? o.id : 'c:' + contactId), stage); }
